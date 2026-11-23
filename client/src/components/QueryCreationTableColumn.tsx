@@ -516,6 +516,9 @@ const QueryCreationTableColumn: React.FC<{ data: QueryColumnType; id: string; in
               disabled={!data.is_window_function}
             >
               <option value="">{translations[language.code].queryBuilder.noWindowColumn}</option>
+              {data.window_partition_by && !windowColumnOptions.some(([value]) => value === data.window_partition_by) && (
+                <option value={data.window_partition_by}>{data.window_partition_by}</option>
+              )}
               {windowColumnOptions.map(([value, label]) => (
                 <option key={value} value={value}>
                   {label}
@@ -539,6 +542,9 @@ const QueryCreationTableColumn: React.FC<{ data: QueryColumnType; id: string; in
                 disabled={!data.is_window_function}
               >
                 <option value="">{translations[language.code].queryBuilder.noWindowColumn}</option>
+                {windowOrderColumn && !windowColumnOptions.some(([value]) => value === windowOrderColumn) && (
+                  <option value={windowOrderColumn}>{windowOrderColumn}</option>
+                )}
                 {windowColumnOptions.map(([value, label]) => (
                   <option key={value} value={value}>
                     {label}

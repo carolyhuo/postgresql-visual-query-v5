@@ -62,6 +62,7 @@ export const INITIAL_STATE: QueryType = {
   ctes: [],
   defaultValue: 'DEFAULT',
   distinct: false,
+  offset: 0,
   error: null,
   filterRows: 1,
   fromQuery: false,
@@ -110,13 +111,7 @@ const switchActiveTab = (state: QueryType, targetTabId: string): QueryType => {
     return state;
   }
 
-  const currentWorkspace = _.cloneDeep(_.omit(state, [
-    'ctes',
-    'activeTab',
-    'mainQueryBackup',
-    'id',
-    'queryName',
-  ]));
+  const currentWorkspace = _.cloneDeep(_.omit(state, ['ctes', 'activeTab', 'mainQueryBackup', 'id', 'queryName']));
   let mainQueryBackup = state.mainQueryBackup || null;
   let updatedCtes = ctes;
 
@@ -143,9 +138,7 @@ const switchActiveTab = (state: QueryType, targetTabId: string): QueryType => {
   }
 
   const targetWorkspace =
-    resolvedTargetTabId === 'main'
-      ? mainQueryBackup || INITIAL_STATE
-      : targetCte?.query || INITIAL_STATE;
+    resolvedTargetTabId === 'main' ? mainQueryBackup || INITIAL_STATE : targetCte?.query || INITIAL_STATE;
   const safeTargetWorkspace = {
     ..._.omit(INITIAL_STATE, ['ctes', 'activeTab', 'mainQueryBackup', 'id', 'queryName']),
     ..._.omit(targetWorkspace, ['ctes', 'activeTab', 'mainQueryBackup', 'id', 'queryName']),
@@ -167,9 +160,7 @@ const switchActiveTab = (state: QueryType, targetTabId: string): QueryType => {
 };
 
 const removeCteTableReferences = (query: QueryType, cteName: string): QueryType => {
-  const removedTables = query.tables.filter(
-    (table) => table.table_type === 'CTE' && table.table_name === cteName,
-  );
+  const removedTables = query.tables.filter((table) => table.table_type === 'CTE' && table.table_name === cteName);
   const removedTableIds = new Set(removedTables.map((table) => table.id));
   const isRemovedTableReference = (
     table: { id?: number; table_name?: string; table_schema?: string } | null | undefined,
@@ -191,8 +182,7 @@ const removeCteTableReferences = (query: QueryType, cteName: string): QueryType 
         !isRemovedTableReference(join.main_table) &&
         !join.conditions.some(
           (condition) =>
-            isRemovedTableReference(condition.main_table) ||
-            isRemovedTableReference(condition.secondary_table),
+            isRemovedTableReference(condition.main_table) || isRemovedTableReference(condition.secondary_table),
         ),
     ),
     using: query.using.filter((using) => !isRemovedTableReference(using.main_table)),
@@ -240,11 +230,11 @@ export const queryReducer: Reducer<QueryType, QueryActions> = (state = INITIAL_S
     }
     case REMOVE_CTE: {
       const removedCte = (state.ctes || []).find((cte) => cte.id === action.payload);
-      const stateOnMain =
-        state.activeTab === action.payload ? switchActiveTab(state, 'main') : state;
-      const mainQueryBackup = removedCte && stateOnMain.mainQueryBackup
-        ? removeCteTableReferences(stateOnMain.mainQueryBackup, removedCte.name)
-        : stateOnMain.mainQueryBackup;
+      const stateOnMain = state.activeTab === action.payload ? switchActiveTab(state, 'main') : state;
+      const mainQueryBackup =
+        removedCte && stateOnMain.mainQueryBackup
+          ? removeCteTableReferences(stateOnMain.mainQueryBackup, removedCte.name)
+          : stateOnMain.mainQueryBackup;
       const cleanedState =
         stateOnMain.activeTab === 'main' && removedCte
           ? removeCteTableReferences(stateOnMain, removedCte.name)

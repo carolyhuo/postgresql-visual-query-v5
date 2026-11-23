@@ -4,6 +4,7 @@ export type QueryType = {
   ctes?: CTEType[];
   defaultValue: string;
   distinct: boolean;
+  offset?: number;
   error: string | null;
   filterRows: number;
   fromQuery: boolean;
@@ -56,6 +57,7 @@ export type SetType = {
   subqueryId: number;
   subquerySql: string;
   type: string;
+  query?: QueryType;
 };
 
 export interface UsingCondition {
@@ -87,6 +89,7 @@ export type JoinType = {
   type: string;
   main_table: any;
   conditions: JoinConditionType[];
+  usingColumns?: string[];
 };
 
 export type QueryTableType = {
@@ -113,6 +116,8 @@ export type QueryColumnType = {
   id: number;
   column_name: string;
   column_name_original: string;
+  selectLiteral?: string;
+  unqualifiedProjection?: boolean;
   column_alias: string;
   column_filter: string;
   column_filter_operand: string;
@@ -163,6 +168,7 @@ export type QueryColumnType = {
   window_function_arguments?: string;
   window_partition_by?: string; // e.g. 'region' or name of the column
   window_order_by?: string;
+  window_frame?: string;
 };
 
 export interface CTEType {

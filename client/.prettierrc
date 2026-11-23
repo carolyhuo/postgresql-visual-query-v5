@@ -6,6 +6,5 @@
   "trailingComma": "all",
   "semi": true,
   "arrowParens": "always",
-  "endOfLine": "lf",
-  "operatorLinebreak": "before"
+  "endOfLine": "lf"
 }

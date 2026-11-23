@@ -1,8 +1,8 @@
-import React from 'react';
+import React, { useEffect } from 'react';
 import QueryTable from './QueryTable';
 import { useAppSelector } from '../hooks';
 import { translations } from '../utils/translations';
-import { Node, NodeProps } from '@xyflow/react';
+import { Node, NodeProps, useUpdateNodeInternals } from '@xyflow/react';
 import { QueryTableType } from '../types/queryTypes';
 
 // TableNode component for displaying database tables in flow diagram
@@ -14,11 +14,17 @@ interface TableNodeData extends Record<string, unknown> {
 
 type TableFlowNode = Node<TableNodeData>;
 
-const TableNode: React.FC<NodeProps<TableFlowNode>> = ({ data }) => {
+const TableNode: React.FC<NodeProps<TableFlowNode>> = ({ id, data }) => {
   const { language } = useAppSelector((store) => ({
     language: store.settings.language,
   }));
   const { table, index, isDraggable } = data;
+  const updateNodeInternals = useUpdateNodeInternals();
+
+  useEffect(() => {
+    // A different table can change the handles without changing the node's outer size.
+    updateNodeInternals(id);
+  }, [id, table, updateNodeInternals]);
 
   return (
     <div className={`table-node${table?.table_type === 'CTE' ? ' table-node-cte' : ''}`}>

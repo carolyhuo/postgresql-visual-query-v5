@@ -49,9 +49,9 @@ const quoteIdentifier = (identifier: string): string => {
   }
 
   // Check if it contains spaces or special characters
-  const needsQuoting = /[\s!"#$%&'()*+,\-./:;<=>?@[\\\]^`{|}~]/.test(identifier);
+  const needsQuoting = /[A-Z\s!"#$%&'()*+,\-./:;<=>?@[\\\]^`{|}~]/.test(identifier);
 
-  return needsQuoting ? `"${identifier}"` : identifier;
+  return needsQuoting ? `"${identifier.replace(/"/g, '""')}"` : identifier;
 };
 
 const formatTableReference = (table: { table_name: string; table_schema?: string }): string => {
@@ -75,7 +75,7 @@ const squelPostgres = squel.useFlavour('postgres');
  * @param column The column configuration containing ordering information
  * @param query The squel query object to modify
  */
-const addOrder = (column: QueryColumnType, query: squel.PostgresSelect) => {
+const addOrder = (column: QueryColumnType, query: squel.PostgresSelect, tables: QueryTableType[]) => {
   // Helper function to check if a string is an expression (contains operators)
   const isExpression = (str: string) => {
     // Check for common SQL operators
@@ -98,8 +98,17 @@ const addOrder = (column: QueryColumnType, query: squel.PostgresSelect) => {
     return;
   }
 
+  if (column.column_name !== column.column_name_original) {
+    addOrderWithNullsPosition(replaceColumnNamesWithQualified(column.column_name, tables), column.column_order_dir);
+    return;
+  }
+
   // 1) Handle aggregates without alias
-  if (column.column_aggregate && column.column_aggregate.length > 0) {
+  if (
+    column.column_name === column.column_name_original &&
+    column.column_aggregate &&
+    column.column_aggregate.length > 0
+  ) {
     const tableOrAlias = column.table_alias || column.table_name;
     const aggField = `${column.column_aggregate}(${quoteIdentifier(tableOrAlias)}.${quoteIdentifier(column.column_name)})`;
     addOrderWithNullsPosition(aggField, column.column_order_dir);
@@ -168,7 +177,8 @@ const replaceColumnNamesWithQualified = (expression: string, tables: QueryTableT
     if (columnInfo) {
       // Use table alias if available, otherwise use table name
       const tableRef = columnInfo.tableAlias || columnInfo.table;
-      return `${quoteIdentifier(tableRef)}.${quoteIdentifier(match)}`;
+      const columnReference = /[A-Z]/.test(match) ? `"${match.replace(/"/g, '""')}"` : quoteIdentifier(match);
+      return `${quoteIdentifier(tableRef)}.${columnReference}`;
     }
     return match;
   });
@@ -216,10 +226,10 @@ const addColumnsToQuery = (
    *      ]
    */
   const tokenizeConditionString = (condition: string) => {
-    const str = condition.replace(/"/g, "'"); // Replace double quotes with single quotes
+    const str = condition;
     const tokens = [];
 
-    let insideQuotes = false;
+    let quoteCharacter = '';
     let insideParens = 0; // Track nested parentheses
     let current = '';
     let i = 0;
@@ -227,9 +237,13 @@ const addColumnsToQuery = (
     while (i < str.length) {
       const char = str[i];
 
-      // Toggle quote state if we see a single quote
-      if (char === "'") {
-        insideQuotes = !insideQuotes;
+      if ((char === "'" || char === '"') && (!quoteCharacter || quoteCharacter === char)) {
+        if (quoteCharacter && str[i + 1] === char) {
+          current += char + char;
+          i += 2;
+          continue;
+        }
+        quoteCharacter = quoteCharacter ? '' : char;
         current += char;
         i += 1;
         continue;
@@ -250,9 +264,13 @@ const addColumnsToQuery = (
       }
 
       // Only check for operators if we're not inside quotes or parentheses
-      if (!insideQuotes && insideParens === 0) {
+      if (!quoteCharacter && insideParens === 0) {
         // Check "OR"
-        if (matchesIgnoreCase(str, i, 'OR')) {
+        if (
+          matchesIgnoreCase(str, i, 'OR') &&
+          (i === 0 || /\W/.test(str[i - 1])) &&
+          (i + 2 === str.length || /\W/.test(str[i + 2]))
+        ) {
           // If we have accumulated some text, push it as TEXT
           if (current.trim().length > 0) {
             tokens.push({ type: 'TEXT', value: current.trim() });
@@ -271,7 +289,11 @@ const addColumnsToQuery = (
         }
 
         // Check "AND"
-        if (matchesIgnoreCase(str, i, 'AND')) {
+        if (
+          matchesIgnoreCase(str, i, 'AND') &&
+          (i === 0 || /\W/.test(str[i - 1])) &&
+          (i + 3 === str.length || /\W/.test(str[i + 3]))
+        ) {
           // If we have accumulated some text, push it
           if (current.trim().length > 0) {
             tokens.push({ type: 'TEXT', value: current.trim() });
@@ -314,12 +336,32 @@ const addColumnsToQuery = (
     tokens: { type: string; value: string }[],
     columnName: string,
     queries: QueryType[],
-  ) => {
+  ): string => {
     let result = '';
     let hasOperator = false; // track if we've seen an OR/AND
 
     // If columnName is just a dot (.), treat it as empty
     const effectiveColumnName = columnName === '.' ? '' : columnName;
+
+    if (tokens.length === 1 && tokens[0].type === 'TEXT') {
+      const text = tokens[0].value.trim();
+      if (text.startsWith('(') && text.endsWith(')')) {
+        let depth = 0;
+        let closesAtEnd = false;
+        for (let index = 0; index < text.length; index += 1) {
+          if (text[index] === '(') depth += 1;
+          if (text[index] === ')') depth -= 1;
+          if (depth === 0) {
+            closesAtEnd = index === text.length - 1;
+            break;
+          }
+        }
+        const inner = text.slice(1, -1).trim();
+        if (closesAtEnd && inner && !/^\(*\s*SELECT\b/i.test(inner)) {
+          return `(${buildConditionString(tokenizeConditionString(inner), columnName, queries)})`;
+        }
+      }
+    }
 
     for (let i = 0; i < tokens.length; i += 1) {
       const token = tokens[i];
@@ -356,9 +398,11 @@ const addColumnsToQuery = (
           const subqueryMatch = textVal.match(/^(IN|EXISTS|NOT\s+EXISTS|NOT\s+IN)\s*(\(SELECT[\s\S]*\))/i);
           if (subqueryMatch) {
             const [, operator, subquery] = subqueryMatch;
-            result += effectiveColumnName
-              ? `${effectiveColumnName} ${operator} ${subquery}`
-              : `${operator} ${subquery}`;
+            const requiresColumn = !/^(?:NOT\s+)?EXISTS$/i.test(operator);
+            result +=
+              effectiveColumnName && requiresColumn
+                ? `${effectiveColumnName} ${operator} ${subquery}`
+                : `${operator} ${subquery}`;
           } else {
             // Check for other operators at the start
             const operatorMatch = textVal.match(/^(>=|<=|<>|!=|=|LIKE|>|<)\s*(.*)/i);
@@ -369,7 +413,14 @@ const addColumnsToQuery = (
                 : `${operator} ${rightSide}`;
             } else {
               // If text doesn't start with the column name (exact match), insert it
-              if (!textVal.startsWith(effectiveColumnName + ' ') && !textVal.startsWith(effectiveColumnName + '.')) {
+              const startsWithQualifiedColumn = /^[\w".]+\.[\w"]+\s/.test(textVal);
+              const startsWithNotExists = /^NOT\s+EXISTS\b/i.test(textVal);
+              if (
+                !startsWithQualifiedColumn &&
+                !startsWithNotExists &&
+                !textVal.startsWith(effectiveColumnName + ' ') &&
+                !textVal.startsWith(effectiveColumnName + '.')
+              ) {
                 result += effectiveColumnName ? `${effectiveColumnName} ${textVal}` : textVal;
               } else {
                 result += textVal;
@@ -388,10 +439,12 @@ const addColumnsToQuery = (
 
             // Rebuild the modifiedText without the operator
             const rightSide = modifiedText.substring(operator.length);
+            const requiresColumn = !/^(?:NOT\s+)?EXISTS$/i.test(operator);
 
-            result += effectiveColumnName
-              ? `${effectiveColumnName} ${operator} ${rightSide}`
-              : `${operator} ${rightSide}`;
+            result +=
+              effectiveColumnName && requiresColumn
+                ? `${effectiveColumnName} ${operator} ${rightSide}`
+                : `${operator} ${rightSide}`;
           }
         }
       } else if (token.type === 'OPERATOR') {
@@ -400,15 +453,7 @@ const addColumnsToQuery = (
       }
     }
 
-    // Only wrap in parentheses if we found an OR or AND token
-    // and the result isn't yet wrapped in parentheses
-    if (hasOperator && !(result.startsWith('(') && result.endsWith(')'))) {
-      result = `(${result.trim()})`;
-    } else {
-      result = result.trim();
-    }
-
-    return result;
+    return hasOperator ? result.trim().replace(/\s+(AND|OR)(?:\s+NOT)?\s*$/i, '') : result.trim();
   };
 
   /**
@@ -418,7 +463,11 @@ const addColumnsToQuery = (
    *    - Now also supports query references like "IN {Query Name}" which get replaced with subqueries.
    */
   const parseFilterCondition = (condition: string, columnName: string, queries: QueryType[]) => {
-    const tokens = tokenizeConditionString(condition);
+    const normalizedCondition = condition
+      .trim()
+      .replace(/^(?:(?:AND|OR)(?:\s+NOT)?\s*)+/i, '')
+      .replace(/(?:\s+(?:AND|OR)(?:\s+NOT)?)+\s*$/i, '');
+    const tokens = tokenizeConditionString(normalizedCondition);
     return buildConditionString(tokens, columnName, queries);
   };
 
@@ -431,6 +480,66 @@ const addColumnsToQuery = (
   const buildFilters = (columns: QueryColumnType[] = [], queries: QueryType[] = []) => {
     if (!Array.isArray(columns)) {
       return { where: '', having: '' };
+    }
+
+    const getColumnReference = (column: QueryColumnType) => {
+      const { table_name = '', column_name = '', table_alias = '' } = column;
+      if (column.column_name !== column.column_name_original) {
+        return replaceColumnNamesWithQualified(column_name, data.tables);
+      }
+      if (/[+\-*/||]/.test(column_name)) {
+        return `${quoteIdentifier(table_alias || table_name)}.${column_name}`;
+      }
+      return `${quoteIdentifier(table_alias || table_name)}.${quoteIdentifier(column_name)}`;
+    };
+
+    const legacyFilterColumns = columns.filter((column) => column.column_filter?.trim());
+    if (legacyFilterColumns.length > 0) {
+      const buildLegacyClause = (filters: QueryColumnType[]) =>
+        filters
+          .map((column, index) => {
+            const columnReference = getColumnReference(column);
+            const aggregateReference = column.column_aggregate
+              ? `${column.column_aggregate}(${columnReference})`
+              : columnReference;
+            let condition = column.column_filter.replace(/:c/g, columnReference);
+            const subquerySql = column.subquerySql?.trim();
+
+            if (subquerySql && !/\{[^{}]+\}/.test(condition) && !/\(\s*SELECT\b/i.test(condition)) {
+              const cleanSubquery = subquerySql.replace(/;\s*$/, '');
+              const parenthesizedSubquery =
+                cleanSubquery.startsWith('(') && cleanSubquery.endsWith(')') ? cleanSubquery : `(${cleanSubquery})`;
+              condition = `${condition.trim()} ${parenthesizedSubquery}`;
+            }
+
+            if (column.column_aggregate) {
+              condition = condition.split(columnReference).join(aggregateReference);
+            }
+
+            const predicate = parseFilterCondition(
+              condition,
+              column.column_aggregate ? aggregateReference : columnReference,
+              queries,
+            );
+            const groupedPredicate = filters.length > 1 && /\s+OR\s+/i.test(predicate) ? `(${predicate})` : predicate;
+            if (index === 0) {
+              return groupedPredicate;
+            }
+
+            const previousFilter = filters[index - 1];
+            const trailingOperand = previousFilter.column_filter.match(/\s+((?:AND|OR)(?:\s+NOT)?)\s*$/i)?.[1];
+            const connector = previousFilter.column_filter_operand?.trim() || trailingOperand || 'AND';
+            return `${connector} ${groupedPredicate}`;
+          })
+          .join(' ')
+          .trim();
+
+      const whereFilters = legacyFilterColumns.filter((column) => !column.filter_as_having && !column.column_aggregate);
+      const havingFilters = legacyFilterColumns.filter((column) => column.filter_as_having || column.column_aggregate);
+      return {
+        where: whereFilters.length > 0 ? buildLegacyClause(whereFilters) : '',
+        having: havingFilters.length > 0 ? buildLegacyClause(havingFilters) : '',
+      };
     }
 
     // Figure out how many 'rows' of conditions we have
@@ -447,31 +556,36 @@ const addColumnsToQuery = (
       const rowHaving: string[] = [];
 
       columns.forEach((column) => {
-        const { table_name = '', column_name = '', table_alias = '', column_aggregate = '' } = column;
+        const { column_aggregate = '' } = column;
         const conditionArr = column.column_conditions || [];
-        const condition = conditionArr[i];
+        let condition = conditionArr[i];
+        const subquerySql = column.subquerySql?.trim();
+
+        if (
+          subquerySql &&
+          condition?.trim() &&
+          !conditionArr.slice(0, i).some((previousCondition) => previousCondition.trim()) &&
+          !/\{[^{}]+\}/.test(condition) &&
+          !/\(\s*SELECT\b/i.test(condition)
+        ) {
+          const cleanSubquery = subquerySql.replace(/;\s*$/, '');
+          const parenthesizedSubquery =
+            cleanSubquery.startsWith('(') && cleanSubquery.endsWith(')') ? cleanSubquery : `(${cleanSubquery})`;
+          condition = `${condition.trim()} ${parenthesizedSubquery}`;
+        }
 
         if (condition && condition.trim() !== '') {
           // Build a fully qualified column reference
-          let colRef = '';
+          const isRawExpression = column.column_name !== column.column_name_original;
+          const colRef = getColumnReference(column);
 
-          // Check if this is an expression (contains operators)
-          const isExpression = /[+\-*/||]/.test(column_name);
-
-          if (isExpression) {
-            // For expressions, use the expression directly with table reference
-            const tableRef = table_alias || table_name;
-            colRef = `${quoteIdentifier(tableRef)}.${column_name}`;
-          } else if (table_alias && !_.isEmpty(table_alias)) {
-            colRef = `${quoteIdentifier(table_alias)}.${quoteIdentifier(column_name)}`;
-          } else {
-            colRef = `${quoteIdentifier(table_name)}.${quoteIdentifier(column_name)}`;
-          }
-
-          // If we have an aggregate, that belongs to HAVING
-          if (column_aggregate) {
-            const aggRef = `${column_aggregate}(${colRef})`;
-            rowHaving.push(parseFilterCondition(condition, aggRef, queries));
+          // Explicit HAVING filters and aggregate filters belong in HAVING.
+          if (column.filter_as_having || column_aggregate) {
+            const aggRef = isRawExpression ? colRef : `${column_aggregate}(${colRef})`;
+            if (column_aggregate) {
+              condition = condition.split(colRef).join(aggRef);
+            }
+            rowHaving.push(parseFilterCondition(condition, column_aggregate ? aggRef : colRef, queries));
           } else {
             // Otherwise, normal WHERE
             rowWhere.push(parseFilterCondition(condition, colRef, queries));
@@ -481,20 +595,25 @@ const addColumnsToQuery = (
 
       // Join conditions in the same row with AND
       if (rowWhere.length > 0) {
-        // Only add parentheses if there's more than one condition
-        const whereClause = rowWhere.length > 1 ? `(${rowWhere.join(' AND ')})` : rowWhere[0];
+        const whereClause =
+          rowWhere.length > 1
+            ? rowWhere.map((clause) => (/\s+OR\s+/i.test(clause) ? `(${clause})` : clause)).join(' AND ')
+            : rowWhere[0];
         whereClauses.push(whereClause);
       }
       if (rowHaving.length > 0) {
-        // Only add parentheses if there's more than one condition
-        const havingClause = rowHaving.length > 1 ? `(${rowHaving.join(' AND ')})` : rowHaving[0];
+        const havingClause =
+          rowHaving.length > 1
+            ? rowHaving.map((clause) => (/\s+OR\s+/i.test(clause) ? `(${clause})` : clause)).join(' AND ')
+            : rowHaving[0];
         havingClauses.push(havingClause);
       }
     }
 
-    // Only add outer parentheses if there's more than one clause
-    const where = whereClauses.length > 1 ? whereClauses.join(' OR ') : whereClauses.join('');
-    const having = havingClauses.length > 1 ? havingClauses.join(' OR ') : havingClauses.join('');
+    const where =
+      whereClauses.length > 1 ? whereClauses.map((clause) => `(${clause})`).join(' OR ') : whereClauses[0] || '';
+    const having =
+      havingClauses.length > 1 ? havingClauses.map((clause) => `(${clause})`).join(' OR ') : havingClauses[0] || '';
 
     return { where, having };
   };
@@ -506,11 +625,12 @@ const addColumnsToQuery = (
 
   // Process columns for fields, orders, group by, etc.
   columns.forEach((column) => {
-    if (!data.distinct && column.column_distinct_on) {
-      query.distinct(`${quoteIdentifier(column.table_name)}.${quoteIdentifier(column.column_name)}`);
-    }
-
-    if (column.display_in_query) {
+    if (column.display_in_query && column.selectLiteral !== undefined) {
+      query.field(column.selectLiteral, quoteIdentifier(column.column_alias));
+    } else if (column.display_in_query && column.unqualifiedProjection) {
+      const field = column.column_name === '*' ? '*' : quoteIdentifier(column.column_name);
+      query.field(field, quoteIdentifier(column.column_alias));
+    } else if (column.display_in_query) {
       if (column.is_window_function) {
         const functionName = (column.window_function_name || column.column_aggregate || 'ROW_NUMBER').toUpperCase();
         if (!/^[A-Z_][A-Z0-9_]*$/.test(functionName)) {
@@ -529,7 +649,7 @@ const addColumnsToQuery = (
                   : `${quoteIdentifier(column.table_alias || column.table_name)}.${quoteIdentifier(column.column_name)}`;
         const partitionClause = column.window_partition_by ? `PARTITION BY ${column.window_partition_by}` : '';
         const orderClause = column.window_order_by ? `ORDER BY ${column.window_order_by}` : '';
-        const overContent = [partitionClause, orderClause].filter(Boolean).join(' ');
+        const overContent = [partitionClause, orderClause, column.window_frame].filter(Boolean).join(' ');
         const alias = column.column_alias || `${functionName.toLowerCase()}_result`;
 
         query.field(`${functionName}(${argument}) OVER (${overContent})`, quoteIdentifier(alias));
@@ -558,20 +678,28 @@ const addColumnsToQuery = (
             field = `${quoteIdentifier(column.table_name)}.${quoteIdentifier(field)}`;
           }
 
-          if (column.column_aggregate.length > 0) {
+          if (column.column_name === column.column_name_original && column.column_aggregate.length > 0) {
             // Aggregate with alias: aggregate(table.column)
             const tableRef = column.table_alias || column.table_name;
             field = `${column.column_aggregate}(${quoteIdentifier(tableRef)}.${quoteIdentifier(column.column_name)})`;
             query.field(field, quoteIdentifier(column.column_alias));
           } else if (column.column_single_line_function.length > 0) {
             field = `${column.column_single_line_function}(${quoteIdentifier(column.table_name)}.${quoteIdentifier(column.column_name)})`;
-            query.field(field, quoteIdentifier(autoAlias));
+            if (autoAlias) {
+              query.field(field, quoteIdentifier(autoAlias));
+            } else {
+              query.field(field);
+            }
           } else {
             // If column name is modified, use it directly without table prefix
             if (column.column_name === column.column_name_original) {
               addFieldWithAlias(column.table_name, column.column_name, autoAlias);
             } else {
-              query.field(field, quoteIdentifier(autoAlias));
+              if (autoAlias) {
+                query.field(field, quoteIdentifier(autoAlias));
+              } else {
+                query.field(field);
+              }
             }
           }
         } else {
@@ -584,19 +712,27 @@ const addColumnsToQuery = (
             field = `${quoteIdentifier(column.table_alias)}.${quoteIdentifier(field)}`;
           }
 
-          if (column.column_aggregate.length > 0) {
+          if (column.column_name === column.column_name_original && column.column_aggregate.length > 0) {
             // Aggregate with alias: aggregate(table.column)
             const tableRef = column.table_alias || column.table_name;
             field = `${column.column_aggregate}(${quoteIdentifier(tableRef)}.${quoteIdentifier(column.column_name)})`;
             query.field(field, quoteIdentifier(column.column_alias));
           } else if (column.column_single_line_function.length > 0) {
             field = `${column.column_single_line_function}(${quoteIdentifier(column.table_alias)}.${quoteIdentifier(column.column_name)})`;
-            query.field(field, quoteIdentifier(autoAlias));
+            if (autoAlias) {
+              query.field(field, quoteIdentifier(autoAlias));
+            } else {
+              query.field(field);
+            }
           } else {
             if (column.column_name === column.column_name_original) {
               addFieldWithAlias(column.table_alias, column.column_name, autoAlias);
             } else {
-              query.field(field, quoteIdentifier(autoAlias));
+              if (autoAlias) {
+                query.field(field, quoteIdentifier(autoAlias));
+              } else {
+                query.field(field);
+              }
             }
           }
         }
@@ -611,7 +747,7 @@ const addColumnsToQuery = (
           field = `${quoteIdentifier(tableRef)}.${quoteIdentifier(field)}`;
         }
 
-        if (column.column_aggregate.length > 0) {
+        if (column.column_name === column.column_name_original && column.column_aggregate.length > 0) {
           // Aggregate with alias: aggregate(table.column)
           const tableRef = column.table_alias || column.table_name;
           field = `${column.column_aggregate}(${quoteIdentifier(tableRef)}.${quoteIdentifier(column.column_name)})`;
@@ -633,14 +769,15 @@ const addColumnsToQuery = (
 
     // If we have aggregates, automatically add group by for non-aggregated displayed columns
     if (
-      hasAggregates &&
-      column.display_in_query &&
-      (!column.column_aggregate || column.column_aggregate.length === 0)
+      column.column_group_by ||
+      (hasAggregates && column.display_in_query && (!column.column_aggregate || column.column_aggregate.length === 0))
     ) {
       const tableOrAlias = column.table_alias || column.table_name;
       let groupByExpr;
 
-      if (column.column_single_line_function.length > 0) {
+      if (column.column_name !== column.column_name_original) {
+        groupByExpr = replaceColumnNamesWithQualified(column.column_name, data.tables);
+      } else if (column.column_single_line_function.length > 0) {
         // Use the function expression directly
         groupByExpr = `${column.column_single_line_function}(${quoteIdentifier(tableOrAlias)}.${quoteIdentifier(column.column_name)})`;
       } else if (column.column_alias.length > 0) {
@@ -669,7 +806,7 @@ const addColumnsToQuery = (
       })
       // Then add each column to the query's ORDER BY clause
       .forEach((column) => {
-        addOrder(column, query);
+        addOrder(column, query, data.tables);
       });
   }
 
@@ -890,7 +1027,15 @@ const addJoinsToQueryByDragAndDrop = (data: QueryType, query: squel.PostgresSele
 
   // Dependency-aware ordering of joins
   const orderedJoins: JoinType[] = [];
-  const remaining = [...joins];
+  const crossJoinsWithoutConditions = joins.filter((join) => join.type === 'cross' && join.conditions.length === 0);
+  crossJoinsWithoutConditions.forEach((join) => {
+    const table = join.main_table as QueryTableType;
+    if (table.table_name && !isTableUsed(table)) {
+      query.cross_join(formatTableReference(table), table.table_alias ? quoteIdentifier(table.table_alias) : undefined);
+      markTableAsUsed(table);
+    }
+  });
+  const remaining = joins.filter((join) => !crossJoinsWithoutConditions.includes(join));
   const maxTries = joins.length * 2;
   let tries = 0;
 
@@ -992,12 +1137,10 @@ const buildSetQuery = (data: QueryType, queries: QueryType[]) => {
 
   sets.forEach((set) => {
     const subQueryId = set.subqueryId;
-    const subQuery = queries.find((query) => query.id === subQueryId);
-    if (!subQuery) return;
+    const subQuery = set.query || queries.find((query) => query.id === subQueryId);
+    const cleanSubquerySql = subQuery ? buildQuery({ data: subQuery, queries, isSetQuery: true }) : set.subquerySql;
 
-    const cleanSubquerySql = buildQuery({ data: subQuery, queries, isSetQuery: true });
-
-    if (set.subquerySql.length) {
+    if (cleanSubquerySql) {
       switch (set.type) {
         case 'union': {
           setQuery += `\nUNION\n${cleanSubquerySql}`;
@@ -1040,6 +1183,29 @@ const buildSetQuery = (data: QueryType, queries: QueryType[]) => {
  * @param queries Array of all queries for subquery support
  */
 const addTablesToQuery = (data: QueryType, query: squel.PostgresSelect, queries: QueryType[]) => {
+  const usingJoin = data.joins.find((join) => join.usingColumns?.length);
+  if (usingJoin?.usingColumns) {
+    const [left, right] = data.tables;
+    const keywords: Record<string, string> = {
+      inner: 'INNER JOIN', left: 'LEFT JOIN', right: 'RIGHT JOIN', outer: 'OUTER JOIN',
+    };
+    const keyword = keywords[usingJoin.type];
+    if (data.tables.length !== 2 || data.joins.length !== 1 || !keyword ||
+        usingJoin.conditions.length !== usingJoin.usingColumns.length ||
+        usingJoin.conditions.some((condition, i) =>
+          condition.main_table.id !== left.id || condition.secondary_table.id !== right.id ||
+          condition.main_column !== usingJoin.usingColumns?.[i] ||
+          condition.secondary_column !== usingJoin.usingColumns?.[i])) {
+      throw new Error('Cannot generate the edited JOIN USING without changing its meaning.');
+    }
+    const formatSource = (table: QueryTableType) => (
+      `${formatTableReference(table)}${table.table_alias ? ` AS ${quoteIdentifier(table.table_alias)}` : ''}`
+    );
+    query.from(
+      `${formatSource(left)} ${keyword} ${formatSource(right)} USING (${usingJoin.usingColumns.map(quoteIdentifier).join(', ')})`,
+    );
+    return;
+  }
   const addTable = (table: QueryTableType) => {
     if (table.table_type === 'CTE') {
       const cteName = quoteIdentifier(table.table_name);
@@ -1054,10 +1220,7 @@ const addTablesToQuery = (data: QueryType, query: squel.PostgresSelect, queries:
     if (_.isEmpty(table.table_alias)) {
       query.from(formatTableReference(table));
     } else {
-      query.from(
-        formatTableReference(table),
-        quoteIdentifier(table.table_alias),
-      );
+      query.from(formatTableReference(table), quoteIdentifier(table.table_alias));
     }
   };
 
@@ -1087,9 +1250,7 @@ const getQueryForSql = (data: QueryType): QueryType => {
   }
 
   const activeWorkspace = _.omit(data, ['ctes', 'activeTab', 'mainQueryBackup']);
-  const ctes = (data.ctes || []).map((cte) =>
-    cte.id === activeTab ? { ...cte, query: activeWorkspace } : cte,
-  );
+  const ctes = (data.ctes || []).map((cte) => (cte.id === activeTab ? { ...cte, query: activeWorkspace } : cte));
 
   return {
     ...data.mainQueryBackup,
@@ -1122,13 +1283,23 @@ export const buildQuery = ({
     separator: '\n',
   });
 
-  if (queryData.distinct) {
-    query.distinct();
-  }
-
   if (queries) {
     addColumnsToQuery(queryData, query, queries, isSetQuery);
   }
+
+  const distinctOnColumns = queryData.columns.filter((column) => column.column_distinct_on);
+  if (distinctOnColumns.length > 0) {
+    distinctOnColumns.forEach((column) => {
+      const distinctExpression =
+        column.column_name !== column.column_name_original
+          ? replaceColumnNamesWithQualified(column.column_name, queryData.tables)
+          : `${quoteIdentifier(column.table_alias || column.table_name)}.${quoteIdentifier(column.column_name)}`;
+      query.distinct(distinctExpression);
+    });
+  } else if (queryData.distinct) {
+    query.distinct();
+  }
+
   addTablesToQuery(queryData, query, queries);
 
   const setQueryString = buildSetQuery(queryData, queries).replace(/;$/, '');
@@ -1138,15 +1309,17 @@ export const buildQuery = ({
     orderByString = addOrderByForSetQuery(queries);
   }
 
+  const offsetClause = queryData.offset ? ` OFFSET ${queryData.offset}` : '';
+  const querySql = `${query.toString() + setQueryString + orderByString}${offsetClause}`;
   const mainSelectSql =
-    queryData.limit && queryData.limitValue
-      ? `${query.toString() + setQueryString + orderByString}\nFETCH FIRST ${queryData.limitValue} ROWS ${
-          queryData.withTies ? 'WITH TIES;' : 'ONLY;'
-        }`
-      : `${query}${setQueryString}${orderByString};`;
+    queryData.limit && queryData.limitValue >= 0
+      ? `${querySql}\nFETCH FIRST ${queryData.limitValue} ROWS ${queryData.withTies ? 'WITH TIES;' : 'ONLY;'}`
+      : `${querySql};`;
 
   const cteStrings = (queryData.ctes || [])
-    .filter((cte) => cte?.name?.trim() && cte.query?.tables?.length)
+    .filter((cte) => cte?.name?.trim() && (
+      cte.query?.tables?.length || cte.query?.columns?.some((column) => column.display_in_query)
+    ))
     .map((cte) => {
       const innerSql = buildQuery({ data: cte.query, queries }).trim().replace(/;$/, '');
       const indentedSql = innerSql
@@ -1157,7 +1330,7 @@ export const buildQuery = ({
     });
 
   const withClause = cteStrings.length > 0 ? `WITH ${cteStrings.join(',\n')}\n` : '';
-  return `${withClause}${mainSelectSql}`;
+  return `${withClause}${mainSelectSql}`.replace(/\bOUTER JOIN\b/g, 'FULL OUTER JOIN');
 };
 
 export const buildActiveQuerySql = (data: QueryType, queries: QueryType[]): string => {
@@ -1175,9 +1348,7 @@ export const buildActiveQuerySql = (data: QueryType, queries: QueryType[]): stri
 
 export const buildCtePreviewSql = (data: QueryType, queries: QueryType[]): string => {
   const activeTab = data.activeTab || 'main';
-  const activeIndex = (data.ctes || []).findIndex(
-    (cte) => cte.id === activeTab || cte.name === activeTab,
-  );
+  const activeIndex = (data.ctes || []).findIndex((cte) => cte.id === activeTab || cte.name === activeTab);
   if (activeIndex < 0) {
     throw new Error(`Cannot build CTE preview SQL: active CTE "${activeTab}" was not found.`);
   }
@@ -1289,9 +1460,7 @@ const getUsingTables = (data: QueryType) => {
   const usingTables: string[] = [];
 
   usings.forEach((using) => {
-    usingTables.push(
-      formatTableReference(using.main_table),
-    );
+    usingTables.push(formatTableReference(using.main_table));
   });
 
   return usingTables;

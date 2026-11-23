@@ -3,7 +3,6 @@ import { Alert, Button, Col, Container, Row, UncontrolledTooltip } from 'reactst
 import { FontAwesomeIcon } from '@fortawesome/react-fontawesome';
 import { faSyncAlt } from '@fortawesome/free-solid-svg-icons';
 import { Scrollbars } from 'react-custom-scrollbars-2';
-import { Parser } from 'node-sql-parser';
 import { translations } from '../utils/translations';
 import QueryTable from '../components/QueryTable';
 import QueryTabs from '../components/QueryTabs';
@@ -26,7 +25,6 @@ import {
   addCteToMainQuery,
   addTable,
   executeCtePreview,
-  generateSql,
   setActiveQuery,
   setActiveTab,
   UPDATE_TABLE_POSITIONS,
@@ -69,7 +67,7 @@ import TableNode from '../components/TableNode';
 import JoinEdge from '../components/JoinEdge';
 import { logout } from '../actions/hostActions';
 import { createCteTable, CTE_DRAG_DATA_TYPE } from '../utils/cteTableUtils';
-import { mapSqlAstToQueryState, normalizeSqlForCanvas } from '../utils/sqlToCanvas';
+import { prepareCanvasImport } from '../utils/prepareCanvasImport';
 
 export const SideBar: React.FC = () => {
   const dispatch = useAppDispatch();
@@ -187,12 +185,12 @@ export const QueryBuilder: React.FC<QueryBuilderProps> = ({
   const query = useAppSelector((state) => state.query);
   const activeWorkspaceId = query.activeTab || 'main';
   const activeCte = query.ctes?.find((cte) => cte.id === activeWorkspaceId);
-  const mainTables =
-    activeWorkspaceId === 'main' ? query.tables : query.mainQueryBackup?.tables || [];
+  const mainTables = activeWorkspaceId === 'main' ? query.tables : query.mainQueryBackup?.tables || [];
   const activeCteTable = activeCte
     ? mainTables.find((table) => table.table_type === 'CTE' && table.table_name === activeCte.name)
     : undefined;
   const sql = query.sql;
+  const queries = useAppSelector((state) => state.queries);
   const databaseMetadata = useAppSelector((state) => state.database);
   const [applySqlFeedback, setApplySqlFeedback] = useState<{ type: 'success' | 'danger'; message: string } | null>(
     null,
@@ -283,12 +281,8 @@ export const QueryBuilder: React.FC<QueryBuilderProps> = ({
 
   const handleApplySqlToCanvas = () => {
     try {
-      const ast = new Parser().astify(normalizeSqlForCanvas(sql), { database: 'Postgresql' });
-      console.log('Parsed AST:', ast);
       const sourceQuery =
-        query.activeTab && query.activeTab !== 'main' && query.mainQueryBackup
-          ? query.mainQueryBackup
-          : query;
+        query.activeTab && query.activeTab !== 'main' && query.mainQueryBackup ? query.mainQueryBackup : query;
       const cleanSlateQuery = {
         ...sourceQuery,
         activeTab: 'main',
@@ -302,13 +296,12 @@ export const QueryBuilder: React.FC<QueryBuilderProps> = ({
         using: [],
         where: [],
       };
-      const mappedQuery = mapSqlAstToQueryState(ast, cleanSlateQuery, {
+      const mappedQuery = prepareCanvasImport(sql, cleanSlateQuery, {
         tables: databaseMetadata.tables,
         columns: databaseMetadata.columns,
         constraints: databaseMetadata.constraints,
-      });
+      }, queries || []);
       dispatch(setActiveQuery(mappedQuery));
-      dispatch(generateSql());
       setApplySqlFeedback({
         type: 'success',
         message: translations[language.code].queryBuilder.applyToCanvasSuccess,
@@ -482,8 +475,7 @@ export const QueryBuilder: React.FC<QueryBuilderProps> = ({
     tables.forEach((table, index) => {
       // Check if we have a saved position for this table
       const savedNode = savedState?.nodes?.find(
-        (n) =>
-          n.id === getFlowNodeId(query.id, activeWorkspaceId, table.id) || n.id === `table-${table.id}`,
+        (n) => n.id === getFlowNodeId(query.id, activeWorkspaceId, table.id) || n.id === `table-${table.id}`,
       );
       const savedPosition = savedNode?.position || table.position;
 
@@ -534,7 +526,14 @@ export const QueryBuilder: React.FC<QueryBuilderProps> = ({
     let viewportFrameId: number | null = null;
     let fitViewFrameId: number | null = null;
     const frameId = window.requestAnimationFrame(() => {
-      setNodes(newNodes);
+      setNodes((currentNodes) => {
+        const measurements = new Map(currentNodes.map(({ id, measured }) => [id, measured]));
+        return newNodes.map((node) => {
+          // Dropping the measurement resets React Flow's internals and re-observes the same DOM node.
+          const measured = measurements.get(node.id);
+          return measured ? { ...node, measured } : node;
+        });
+      });
       viewportFrameId = window.requestAnimationFrame(() => {
         if (savedState?.viewport) {
           reactFlowInstance.current?.setViewport(savedState.viewport as Viewport);
@@ -555,16 +554,7 @@ export const QueryBuilder: React.FC<QueryBuilderProps> = ({
         window.cancelAnimationFrame(fitViewFrameId);
       }
     };
-  }, [
-    tables,
-    containerWidth,
-    queryType,
-    setNodes,
-    query.id,
-    activeWorkspaceId,
-    flowStateKey,
-    legacyFlowStateKey,
-  ]);
+  }, [tables, containerWidth, queryType, setNodes, query.id, activeWorkspaceId, flowStateKey, legacyFlowStateKey]);
 
   const getMarker = (joinType: string) => {
     const marker = {
@@ -965,65 +955,65 @@ export const QueryBuilder: React.FC<QueryBuilderProps> = ({
                 }}
                 aria-hidden={canvasLayout === 'hidden'}
               >
-              {query.tables.length === 0 && (
-                <div className={'flow-cover'}>{translations[language.code].queryBuilder.selectTableToStart}</div>
-              )}
+                {query.tables.length === 0 && (
+                  <div className={'flow-cover'}>{translations[language.code].queryBuilder.selectTableToStart}</div>
+                )}
 
-              <ReactFlow
-                nodes={nodes}
-                edges={edges}
-                onNodesChange={handleNodesChange}
-                onEdgesChange={onEdgesChange}
-                onConnect={onConnect}
-                onDragOver={(event) => {
-                  event.preventDefault();
-                  event.dataTransfer.dropEffect = 'copy';
-                }}
-                onDrop={(event) => {
-                  event.preventDefault();
-                  const cteId = event.dataTransfer.getData(CTE_DRAG_DATA_TYPE);
-                  const cte = query.ctes?.find((item) => item.id === cteId);
-                  if (cte) {
-                    dispatch(addTable(createCteTable(cte)));
-                  }
-                }}
-                nodeTypes={nodeTypes}
-                edgeTypes={edgeTypes}
-                zoomOnScroll={true}
-                preventScrolling={false}
-                panOnDrag={true}
-                minZoom={0.2}
-                maxZoom={1}
-                onPaneClick={() => {
-                  setActiveEdgeId(null);
-                }}
-                defaultViewport={defaultViewport}
-                onMove={onViewportChange}
-                onInit={onInit}
-                proOptions={{ hideAttribution: true }}
-                className="react-flow-container"
-                onEdgeClick={(event, clickedEdge) => {
-                  setActiveEdgeId(clickedEdge.id);
-                }}
-              >
-                <Controls />
-                <Background gap={16} color="#f8f8f8" />
-                <MiniMap zoomable pannable />
-                <CanvasNodeLayoutSync layout={canvasLayout} />
+                <ReactFlow
+                  nodes={nodes}
+                  edges={edges}
+                  onNodesChange={handleNodesChange}
+                  onEdgesChange={onEdgesChange}
+                  onConnect={onConnect}
+                  onDragOver={(event) => {
+                    event.preventDefault();
+                    event.dataTransfer.dropEffect = 'copy';
+                  }}
+                  onDrop={(event) => {
+                    event.preventDefault();
+                    const cteId = event.dataTransfer.getData(CTE_DRAG_DATA_TYPE);
+                    const cte = query.ctes?.find((item) => item.id === cteId);
+                    if (cte) {
+                      dispatch(addTable(createCteTable(cte)));
+                    }
+                  }}
+                  nodeTypes={nodeTypes}
+                  edgeTypes={edgeTypes}
+                  zoomOnScroll={true}
+                  preventScrolling={false}
+                  panOnDrag={true}
+                  minZoom={0.2}
+                  maxZoom={1}
+                  onPaneClick={() => {
+                    setActiveEdgeId(null);
+                  }}
+                  defaultViewport={defaultViewport}
+                  onMove={onViewportChange}
+                  onInit={onInit}
+                  proOptions={{ hideAttribution: true }}
+                  className="react-flow-container"
+                  onEdgeClick={(event, clickedEdge) => {
+                    setActiveEdgeId(clickedEdge.id);
+                  }}
+                >
+                  <Controls />
+                  <Background gap={16} color="#f8f8f8" />
+                  <MiniMap zoomable pannable />
+                  <CanvasNodeLayoutSync layout={canvasLayout} />
 
-                <Panel position="top-left" style={{ margin: '4px', boxShadow: 'none', border: 'none' }}>
-                  <div className="p-1 bg-light" style={{ fontSize: '14px', lineHeight: '100%' }}>
-                    <small>
-                      {query.tables.length > 1 && (
-                        <>
-                          {translations[language.code].queryBuilder.dragToConnect} <br />
-                        </>
-                      )}
-                      {translations[language.code].queryBuilder.generatedSQL}
-                    </small>
-                  </div>
-                </Panel>
-              </ReactFlow>
+                  <Panel position="top-left" style={{ margin: '4px', boxShadow: 'none', border: 'none' }}>
+                    <div className="p-1 bg-light" style={{ fontSize: '14px', lineHeight: '100%' }}>
+                      <small>
+                        {query.tables.length > 1 && (
+                          <>
+                            {translations[language.code].queryBuilder.dragToConnect} <br />
+                          </>
+                        )}
+                        {translations[language.code].queryBuilder.generatedSQL}
+                      </small>
+                    </div>
+                  </Panel>
+                </ReactFlow>
               </div>
             </>
           )}
@@ -1095,10 +1085,7 @@ export const QueryBuilder: React.FC<QueryBuilderProps> = ({
           {translations[language.code].queryBuilder.invalidQuery}
         </Alert>
       )}
-      <ResultTabs
-        previewRequestId={previewRequestId}
-        onReturnToEditor={onReturnToEditor}
-      />
+      <ResultTabs previewRequestId={previewRequestId} onReturnToEditor={onReturnToEditor} />
     </div>
   );
 };

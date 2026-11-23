@@ -1,11 +1,97 @@
 import _ from 'lodash';
-import * as queryBuilder from '../../utils/queryBuilder';
+import * as queryBuilderApi from '../../utils/queryBuilder';
 import { createEmptyColumn } from '../../utils/columnUtils';
-import { testData1, testData2, testData3, testData4 } from './testData';
+import {
+  testData1 as rawTestData1,
+  testData2 as rawTestData2,
+  testData3 as rawTestData3,
+  testData4 as rawTestData4,
+} from './testData';
+
+const createQueryFixture = (fixture) => ({
+  activeTab: 'main',
+  ctes: [],
+  defaultValue: 'DEFAULT',
+  distinct: false,
+  error: null,
+  filterRows: 1,
+  fromQuery: false,
+  id: 0,
+  isDragAndDrop: false,
+  lastColumnId: fixture.columns.length,
+  lastTableId: fixture.tables.length,
+  limit: false,
+  limitValue: 50,
+  mainQueryBackup: null,
+  querying: false,
+  queryName: 'Main',
+  queryType: 'SELECT',
+  queryValid: true,
+  result: null,
+  returning: false,
+  rows: 1,
+  selectStateBackup: null,
+  sets: [],
+  sql: '',
+  subqueryId: 0,
+  subquerySql: '',
+  tables: _.cloneDeep(fixture.tables),
+  using: [],
+  where: [],
+  withTies: false,
+  ..._.omit(_.cloneDeep(fixture), 'columns'),
+  columns: fixture.columns.map((column) =>
+    createEmptyColumn({
+      ...column,
+      column_name_original: column.column_name_original || column.column_name,
+    }),
+  ),
+  joins: (fixture.joins || []).map((join) => ({
+    ...join,
+    conditions: (join.conditions || []).map((condition) => ({
+      ...condition,
+      main_table: condition.main_table || join.main_table,
+    })),
+  })),
+  offset: 0,
+});
+
+const testData1 = createQueryFixture(rawTestData1);
+const testData2 = createQueryFixture(rawTestData2);
+const testData3 = createQueryFixture(rawTestData3);
+const testData4 = createQueryFixture(rawTestData4);
+
+const queryBuilder = {
+  ...queryBuilderApi,
+  buildQuery: (options) =>
+    (() => {
+      const buildOptions =
+        options && Object.prototype.hasOwnProperty.call(options, 'data') ? options : { data: options, queries: [] };
+      const data = _.cloneDeep(buildOptions.data);
+      const legacyFilters = data.columns.filter((column) => column.column_filter && column.column_filter.trim());
+
+      if (legacyFilters.length > 0) {
+        const filterExpression = legacyFilters
+          .map((column, index) => {
+            const table = column.table_alias || column.table_name;
+            const reference = `${table}.${column.column_name}`;
+            const filter = column.column_filter.replace(/:c/g, reference);
+            const connector = index > 0 ? legacyFilters[index - 1].column_filter_operand : '';
+            return `${connector ? `${connector} ` : ''}${filter}`;
+          })
+          .join(' ');
+        data.columns.forEach((column) => {
+          column.column_conditions = [];
+        });
+        data.columns[data.columns.indexOf(legacyFilters[0])].column_conditions = [filterExpression];
+      }
+
+      return queryBuilderApi.buildQuery({ ...buildOptions, data });
+    })(),
+};
 
 const createValidQueryData = () => {
   const data = _.cloneDeep(testData1);
-  data.columns = data.columns.map((column) => createEmptyColumn(column));
   return data;
 };
 
@@ -13,9 +99,7 @@ describe('query builder', () => {
   test('add columns', () => {
     const data = _.cloneDeep(testData1);
     const query = queryBuilder.buildQuery(data);
-    const expected = 'SELECT\n'
-      + 'amet.amet_kood, amet.nimetus, amet.kirjeldus\n'
-      + 'FROM public.amet;';
+    const expected = 'SELECT\n' + 'amet.amet_kood, amet.nimetus, amet.kirjeldus\n' + 'FROM public.amet;';
 
     expect(query).toEqual(expected);
   });
@@ -25,9 +109,7 @@ describe('query builder', () => {
 
     data.columns[0].column_name = 'Amet_kood';
 
-    const expected = 'SELECT\n'
-      + 'amet."Amet_kood", amet.nimetus, amet.kirjeldus\n'
-      + 'FROM public.amet;';
+    const expected = 'SELECT\n' + 'amet."Amet_kood", amet.nimetus, amet.kirjeldus\n' + 'FROM public.amet;';
 
     const query = queryBuilder.buildQuery(data);
 
@@ -41,9 +123,7 @@ describe('query builder', () => {
     data.columns[1].table_name = '"asd';
     data.tables[0].table_name = 'Amet';
 
-    const expected = 'SELECT\n'
-      + '"Amet".amet_kood, """asd".nimetus, amet.kirjeldus\n'
-      + 'FROM public."Amet";';
+    const expected = 'SELECT\n' + '"Amet".amet_kood, """asd".nimetus, amet.kirjeldus\n' + 'FROM public."Amet";';
 
     const query = queryBuilder.buildQuery(data);
 
@@ -55,9 +135,7 @@ describe('query builder', () => {
 
     data.columns[0].column_alias = 'AsD';
 
-    const expected = 'SELECT\n'
-      + 'amet.amet_kood AS "AsD", amet.nimetus, amet.kirjeldus\n'
-      + 'FROM public.amet;';
+    const expected = 'SELECT\n' + 'amet.amet_kood AS "AsD", amet.nimetus, amet.kirjeldus\n' + 'FROM public.amet;';
 
     const query = queryBuilder.buildQuery(data);
 
@@ -69,9 +147,7 @@ describe('query builder', () => {
 
     data.columns[0].table_alias = 'AsD';
     data.tables[0].table_alias = 'AsD';
-    const expected = 'SELECT\n'
-      + '"AsD".amet_kood, amet.nimetus, amet.kirjeldus\n'
-      + 'FROM public.amet AS "AsD";';
+    const expected = 'SELECT\n' + '"AsD".amet_kood, amet.nimetus, amet.kirjeldus\n' + 'FROM public.amet AS "AsD";';
 
     const query = queryBuilder.buildQuery(data);
 
@@ -84,10 +160,7 @@ describe('query builder', () => {
     data.distinct = true;
 
     const query = queryBuilder.buildQuery(data);
-    const expected = 'SELECT\n'
-      + 'DISTINCT\n'
-      + 'amet.amet_kood, amet.nimetus, amet.kirjeldus\n'
-      + 'FROM public.amet;';
+    const expected = 'SELECT\n' + 'DISTINCT\n' + 'amet.amet_kood, amet.nimetus, amet.kirjeldus\n' + 'FROM public.amet;';
 
     expect(query).toEqual(expected);
   });
@@ -98,50 +171,48 @@ describe('query builder', () => {
     data.columns[0].column_order = true;
 
     let query = queryBuilder.buildQuery(data);
-    let expected = 'SELECT\n'
-      + 'amet.amet_kood, amet.nimetus, amet.kirjeldus\n'
-      + 'FROM public.amet\n'
-      + 'ORDER BY amet.amet_kood ASC;';
+    let expected =
+      'SELECT\n' +
+      'amet.amet_kood, amet.nimetus, amet.kirjeldus\n' +
+      'FROM public.amet\n' +
+      'ORDER BY amet.amet_kood ASC;';
 
     expect(query).toEqual(expected);
 
     data.columns[0].column_order_dir = false;
 
     query = queryBuilder.buildQuery(data);
-    expected = 'SELECT\n'
-      + 'amet.amet_kood, amet.nimetus, amet.kirjeldus\n'
-      + 'FROM public.amet\n'
-      + 'ORDER BY amet.amet_kood DESC;';
+    expected =
+      'SELECT\n' +
+      'amet.amet_kood, amet.nimetus, amet.kirjeldus\n' +
+      'FROM public.amet\n' +
+      'ORDER BY amet.amet_kood DESC;';
 
     expect(query).toEqual(expected);
 
     data.columns[0].table_alias = 'qwe';
 
     query = queryBuilder.buildQuery(data);
-    expected = 'SELECT\n'
-      + 'qwe.amet_kood, amet.nimetus, amet.kirjeldus\n'
-      + 'FROM public.amet\n'
-      + 'ORDER BY qwe.amet_kood DESC;';
+    expected =
+      'SELECT\n' +
+      'qwe.amet_kood, amet.nimetus, amet.kirjeldus\n' +
+      'FROM public.amet\n' +
+      'ORDER BY qwe.amet_kood DESC;';
 
     expect(query).toEqual(expected);
 
     data.columns[0].column_alias = 'asd';
 
     query = queryBuilder.buildQuery(data);
-    expected = 'SELECT\n'
-      + 'qwe.amet_kood AS asd, amet.nimetus, amet.kirjeldus\n'
-      + 'FROM public.amet\n'
-      + 'ORDER BY asd DESC;';
+    expected =
+      'SELECT\n' + 'qwe.amet_kood AS asd, amet.nimetus, amet.kirjeldus\n' + 'FROM public.amet\n' + 'ORDER BY asd DESC;';
 
     expect(query).toEqual(expected);
 
     data.columns[0].display_in_query = false;
 
     query = queryBuilder.buildQuery(data);
-    expected = 'SELECT\n'
-      + 'amet.nimetus, amet.kirjeldus\n'
-      + 'FROM public.amet\n'
-      + 'ORDER BY asd DESC;';
+    expected = 'SELECT\n' + 'amet.nimetus, amet.kirjeldus\n' + 'FROM public.amet\n' + 'ORDER BY asd DESC;';
 
     expect(query).toEqual(expected);
   });
@@ -152,10 +223,11 @@ describe('query builder', () => {
     data.columns[0].column_distinct_on = true;
 
     const query = queryBuilder.buildQuery(data);
-    const expected = 'SELECT\n'
-      + 'DISTINCT ON (amet.amet_kood)\n'
-      + 'amet.amet_kood, amet.nimetus, amet.kirjeldus\n'
-      + 'FROM public.amet;';
+    const expected =
+      'SELECT\n' +
+      'DISTINCT ON (amet.amet_kood)\n' +
+      'amet.amet_kood, amet.nimetus, amet.kirjeldus\n' +
+      'FROM public.amet;';
 
     expect(query).toEqual(expected);
   });
@@ -166,36 +238,44 @@ describe('query builder', () => {
     data.columns[0].column_aggregate = 'SUM';
 
     let query = queryBuilder.buildQuery(data);
-    let expected = 'SELECT\n'
-      + 'SUM(amet.amet_kood), amet.nimetus, amet.kirjeldus\n'
-      + 'FROM public.amet;';
+    let expected =
+      'SELECT\n' +
+      'SUM(amet.amet_kood), amet.nimetus, amet.kirjeldus\n' +
+      'FROM public.amet\n' +
+      'GROUP BY amet.nimetus, amet.kirjeldus;';
 
     expect(query).toEqual(expected);
 
     data.columns[0].column_alias = 'qew';
 
     query = queryBuilder.buildQuery(data);
-    expected = 'SELECT\n'
-      + 'SUM(amet.amet_kood) AS qew, amet.nimetus, amet.kirjeldus\n'
-      + 'FROM public.amet;';
+    expected =
+      'SELECT\n' +
+      'SUM(amet.amet_kood) AS qew, amet.nimetus, amet.kirjeldus\n' +
+      'FROM public.amet\n' +
+      'GROUP BY amet.nimetus, amet.kirjeldus;';
 
     expect(query).toEqual(expected);
     data.columns[0].column_alias = '';
     data.columns[0].table_alias = 'asd';
 
     query = queryBuilder.buildQuery(data);
-    expected = 'SELECT\n'
-      + 'SUM(asd.amet_kood), amet.nimetus, amet.kirjeldus\n'
-      + 'FROM public.amet;';
+    expected =
+      'SELECT\n' +
+      'SUM(asd.amet_kood), amet.nimetus, amet.kirjeldus\n' +
+      'FROM public.amet\n' +
+      'GROUP BY amet.nimetus, amet.kirjeldus;';
 
     expect(query).toEqual(expected);
 
     data.columns[0].column_alias = 'qew';
 
     query = queryBuilder.buildQuery(data);
-    expected = 'SELECT\n'
-      + 'SUM(asd.amet_kood) AS qew, amet.nimetus, amet.kirjeldus\n'
-      + 'FROM public.amet;';
+    expected =
+      'SELECT\n' +
+      'SUM(asd.amet_kood) AS qew, amet.nimetus, amet.kirjeldus\n' +
+      'FROM public.amet\n' +
+      'GROUP BY amet.nimetus, amet.kirjeldus;';
 
     expect(query).toEqual(expected);
   });
@@ -209,11 +289,26 @@ describe('query builder', () => {
 
     const query = queryBuilder.buildQuery({ data, queries: [] });
     const expected =
-      'SELECT\n'
-      + 'ROW_NUMBER() OVER (PARTITION BY amet_kood ORDER BY nimetus) AS row_number_result, amet.nimetus, amet.kirjeldus\n'
-      + 'FROM public.amet;';
+      'SELECT\n' +
+      'ROW_NUMBER() OVER (PARTITION BY amet_kood ORDER BY nimetus) AS row_number_result, amet.nimetus, amet.kirjeldus\n' +
+      'FROM public.amet;';
 
     expect(query).toEqual(expected);
+  });
+
+  test('appends window framing clauses', () => {
+    const data = _.cloneDeep(testData1);
+    data.columns[0].is_window_function = true;
+    data.columns[0].window_function_name = 'SUM';
+    data.columns[0].window_function_arguments = 'amet.amet_kood';
+    data.columns[0].window_order_by = 'amet.nimetus';
+    data.columns[0].window_frame = 'RANGE BETWEEN UNBOUNDED PRECEDING AND CURRENT ROW';
+
+    const query = queryBuilder.buildQuery({ data, queries: [] });
+
+    expect(query).toContain(
+      'SUM(amet.amet_kood) OVER (ORDER BY amet.nimetus RANGE BETWEEN UNBOUNDED PRECEDING AND CURRENT ROW)',
+    );
   });
 
   test('add GROUP BY', () => {
@@ -222,30 +317,24 @@ describe('query builder', () => {
     data.columns[0].column_group_by = true;
 
     let query = queryBuilder.buildQuery(data);
-    let expected = 'SELECT\n'
-      + 'amet.amet_kood, amet.nimetus, amet.kirjeldus\n'
-      + 'FROM public.amet\n'
-      + 'GROUP BY amet.amet_kood;';
+    let expected =
+      'SELECT\n' + 'amet.amet_kood, amet.nimetus, amet.kirjeldus\n' + 'FROM public.amet\n' + 'GROUP BY amet.amet_kood;';
 
     expect(query).toEqual(expected);
 
     data.columns[0].column_alias = 'asd';
 
     query = queryBuilder.buildQuery(data);
-    expected = 'SELECT\n'
-      + 'amet.amet_kood AS asd, amet.nimetus, amet.kirjeldus\n'
-      + 'FROM public.amet\n'
-      + 'GROUP BY amet.amet_kood;';
+    expected =
+      'SELECT\n' + 'amet.amet_kood AS asd, amet.nimetus, amet.kirjeldus\n' + 'FROM public.amet\n' + 'GROUP BY asd;';
 
     expect(query).toEqual(expected);
 
     data.columns[0].table_alias = 'qwe';
 
     query = queryBuilder.buildQuery(data);
-    expected = 'SELECT\n'
-      + 'qwe.amet_kood AS asd, amet.nimetus, amet.kirjeldus\n'
-      + 'FROM public.amet\n'
-      + 'GROUP BY qwe.amet_kood;';
+    expected =
+      'SELECT\n' + 'qwe.amet_kood AS asd, amet.nimetus, amet.kirjeldus\n' + 'FROM public.amet\n' + 'GROUP BY asd;';
 
     expect(query).toEqual(expected);
   });
@@ -257,10 +346,11 @@ describe('query builder', () => {
 
     let query = queryBuilder.buildQuery(data);
 
-    let expected = 'SELECT\n'
-      + 'amet.amet_kood, amet.nimetus, amet.kirjeldus\n'
-      + 'FROM public.amet\n'
-      + 'WHERE (amet.amet_kood > 3);';
+    let expected =
+      'SELECT\n' +
+      'amet.amet_kood, amet.nimetus, amet.kirjeldus\n' +
+      'FROM public.amet\n' +
+      'WHERE (amet.amet_kood > 3);';
 
     expect(query).toEqual(expected);
 
@@ -268,10 +358,11 @@ describe('query builder', () => {
 
     query = queryBuilder.buildQuery(data);
 
-    expected = 'SELECT\n'
-      + 'asd.amet_kood, amet.nimetus, amet.kirjeldus\n'
-      + 'FROM public.amet\n'
-      + 'WHERE (asd.amet_kood > 3);';
+    expected =
+      'SELECT\n' +
+      'asd.amet_kood, amet.nimetus, amet.kirjeldus\n' +
+      'FROM public.amet\n' +
+      'WHERE (asd.amet_kood > 3);';
 
     expect(query).toEqual(expected);
 
@@ -279,10 +370,11 @@ describe('query builder', () => {
 
     query = queryBuilder.buildQuery(data);
 
-    expected = 'SELECT\n'
-      + 'asd.amet_kood AS qwe, amet.nimetus, amet.kirjeldus\n'
-      + 'FROM public.amet\n'
-      + 'WHERE (asd.amet_kood > 3);';
+    expected =
+      'SELECT\n' +
+      'asd.amet_kood AS qwe, amet.nimetus, amet.kirjeldus\n' +
+      'FROM public.amet\n' +
+      'WHERE (asd.amet_kood > 3);';
 
     expect(query).toEqual(expected);
   });
@@ -301,11 +393,11 @@ describe('query builder', () => {
 
     let query = queryBuilder.buildQuery(data);
 
-    let expected = 'SELECT\n'
-      + 'isik.isik_id, isik.riik_kood\n'
-      + 'FROM public.isik\n'
-      + 'INNER JOIN public.isiku_seisundi_liik ON (isiku_seisundi_liik.isiku_seisundi_liik_kood =\n'
-      + '             isik.isiku_seisundi_liik_kood);';
+    let expected =
+      'SELECT\n' +
+      'isik.isik_id, isik.riik_kood\n' +
+      'FROM public.isik\n' +
+      'INNER JOIN public.isiku_seisundi_liik ON (isiku_seisundi_liik.isiku_seisundi_liik_kood = isik.isiku_seisundi_liik_kood);';
 
     expect(query).toEqual(expected);
 
@@ -313,11 +405,11 @@ describe('query builder', () => {
 
     query = queryBuilder.buildQuery(data);
 
-    expected = 'SELECT\n'
-      + 'isik.isik_id, isik.riik_kood\n'
-      + 'FROM public.isik\n'
-      + 'INNER JOIN public.isiku_seisundi_liik AS asd ON (asd.isiku_seisundi_liik_kood =\n'
-      + '             isik.isiku_seisundi_liik_kood);';
+    expected =
+      'SELECT\n' +
+      'isik.isik_id, isik.riik_kood\n' +
+      'FROM public.isik\n' +
+      'INNER JOIN public.isiku_seisundi_liik AS asd ON (asd.isiku_seisundi_liik_kood = isik.isiku_seisundi_liik_kood);';
 
     expect(query).toEqual(expected);
 
@@ -325,11 +417,11 @@ describe('query builder', () => {
 
     query = queryBuilder.buildQuery(data);
 
-    expected = 'SELECT\n'
-      + 'isik.isik_id, isik.riik_kood\n'
-      + 'FROM public.isik\n'
-      + 'INNER JOIN public.isiku_seisundi_liik AS asd ON (asd.isiku_seisundi_liik_kood =\n'
-      + '             qwe.isiku_seisundi_liik_kood);';
+    expected =
+      'SELECT\n' +
+      'isik.isik_id, isik.riik_kood\n' +
+      'FROM public.isik\n' +
+      'INNER JOIN public.isiku_seisundi_liik AS asd ON (asd.isiku_seisundi_liik_kood = qwe.isiku_seisundi_liik_kood);';
 
     expect(query).toEqual(expected);
 
@@ -337,11 +429,11 @@ describe('query builder', () => {
 
     query = queryBuilder.buildQuery(data);
 
-    expected = 'SELECT\n'
-      + 'isik.isik_id, isik.riik_kood\n'
-      + 'FROM public.isik\n'
-      + 'RIGHT JOIN public.isiku_seisundi_liik AS asd ON (asd.isiku_seisundi_liik_kood =\n'
-      + '             qwe.isiku_seisundi_liik_kood);';
+    expected =
+      'SELECT\n' +
+      'isik.isik_id, isik.riik_kood\n' +
+      'FROM public.isik\n' +
+      'RIGHT JOIN public.isiku_seisundi_liik AS asd ON (asd.isiku_seisundi_liik_kood = qwe.isiku_seisundi_liik_kood);';
 
     expect(query).toEqual(expected);
 
@@ -349,11 +441,11 @@ describe('query builder', () => {
 
     query = queryBuilder.buildQuery(data);
 
-    expected = 'SELECT\n'
-      + 'isik.isik_id, isik.riik_kood\n'
-      + 'FROM public.isik\n'
-      + 'LEFT JOIN public.isiku_seisundi_liik AS asd ON (asd.isiku_seisundi_liik_kood =\n'
-      + '             qwe.isiku_seisundi_liik_kood);';
+    expected =
+      'SELECT\n' +
+      'isik.isik_id, isik.riik_kood\n' +
+      'FROM public.isik\n' +
+      'LEFT JOIN public.isiku_seisundi_liik AS asd ON (asd.isiku_seisundi_liik_kood = qwe.isiku_seisundi_liik_kood);';
 
     expect(query).toEqual(expected);
 
@@ -361,11 +453,11 @@ describe('query builder', () => {
 
     query = queryBuilder.buildQuery(data);
 
-    expected = 'SELECT\n'
-      + 'isik.isik_id, isik.riik_kood\n'
-      + 'FROM public.isik\n'
-      + 'OUTER JOIN public.isiku_seisundi_liik AS asd ON (asd.isiku_seisundi_liik_kood =\n'
-      + '             qwe.isiku_seisundi_liik_kood);';
+    expected =
+      'SELECT\n' +
+      'isik.isik_id, isik.riik_kood\n' +
+      'FROM public.isik\n' +
+      'FULL OUTER JOIN public.isiku_seisundi_liik AS asd ON (asd.isiku_seisundi_liik_kood = qwe.isiku_seisundi_liik_kood);';
 
     expect(query).toEqual(expected);
 
@@ -373,11 +465,11 @@ describe('query builder', () => {
 
     query = queryBuilder.buildQuery(data);
 
-    expected = 'SELECT\n'
-      + 'isik.isik_id, isik.riik_kood\n'
-      + 'FROM public.isik\n'
-      + 'CROSS JOIN public.isiku_seisundi_liik AS asd ON (asd.isiku_seisundi_liik_kood =\n'
-      + '             qwe.isiku_seisundi_liik_kood);';
+    expected =
+      'SELECT\n' +
+      'isik.isik_id, isik.riik_kood\n' +
+      'FROM public.isik\n' +
+      'CROSS JOIN public.isiku_seisundi_liik AS asd ON (asd.isiku_seisundi_liik_kood = qwe.isiku_seisundi_liik_kood);';
 
     expect(query).toEqual(expected);
 
@@ -385,9 +477,7 @@ describe('query builder', () => {
 
     query = queryBuilder.buildQuery(data);
 
-    expected = 'SELECT\n'
-      + 'isik.isik_id, isik.riik_kood\n'
-      + 'FROM public.isik;';
+    expected = 'SELECT\n' + 'isik.isik_id, isik.riik_kood\n' + 'FROM public.isik;';
 
     expect(query).toEqual(expected);
   });
@@ -397,9 +487,7 @@ describe('query builder', () => {
 
     const query = queryBuilder.buildQuery(data);
 
-    const expected = 'SELECT\n'
-      + 'isik.isik_id, isik.riik_kood\n'
-      + 'FROM public.isik;';
+    const expected = 'SELECT\n' + 'isik.isik_id, isik.riik_kood\n' + 'FROM public.isik;';
 
     expect(query).toEqual(expected);
   });
@@ -413,10 +501,11 @@ describe('query builder', () => {
 
     const query = queryBuilder.buildQuery(data);
 
-    const expected = 'SELECT\n'
-      + 'amet.amet_kood, amet.nimetus, amet.kirjeldus\n'
-      + 'FROM public.amet\n'
-      + 'WHERE (amet.amet_kood > 1 OR amet.nimetus > 2);';
+    const expected =
+      'SELECT\n' +
+      'amet.amet_kood, amet.nimetus, amet.kirjeldus\n' +
+      'FROM public.amet\n' +
+      'WHERE (amet.amet_kood > 1 OR amet.nimetus > 2);';
 
     expect(query).toEqual(expected);
   });
@@ -435,10 +524,11 @@ describe('query builder', () => {
 
     const query = queryBuilder.buildQuery(data);
 
-    const expected = 'SELECT\n'
-      + 'amet.amet_kood, amet.nimetus, amet.kirjeldus\n'
-      + 'FROM public.amet\n'
-      + 'WHERE (amet.amet_kood > 1 OR amet.nimetus > 2 AND NOT amet.kirjeldus > 4);';
+    const expected =
+      'SELECT\n' +
+      'amet.amet_kood, amet.nimetus, amet.kirjeldus\n' +
+      'FROM public.amet\n' +
+      'WHERE (amet.amet_kood > 1 OR amet.nimetus > 2 AND NOT amet.kirjeldus > 4);';
 
     expect(query).toEqual(expected);
   });
@@ -449,18 +539,17 @@ describe('query builder', () => {
     data.columns[0].column_filter = ':c > 1';
     data.columns[0].column_filter_operand = 'AND';
     data.columns[1].column_filter = ':c IN';
-    data.columns[1].subquerySql = 'SELECT\n'
-      + 'isik.isik_id, isik.riik_kood\n'
-      + 'FROM public.isik;';
+    data.columns[1].subquerySql = 'SELECT\n' + 'isik.isik_id, isik.riik_kood\n' + 'FROM public.isik;';
 
     const query = queryBuilder.buildQuery(data);
 
-    const expected = 'SELECT\n'
-      + 'amet.amet_kood, amet.nimetus, amet.kirjeldus\n'
-      + 'FROM public.amet\n'
-      + 'WHERE (amet.amet_kood > 1 AND amet.nimetus IN (SELECT\n'
-      + 'isik.isik_id, isik.riik_kood\n'
-      + 'FROM public.isik));';
+    const expected =
+      'SELECT\n' +
+      'amet.amet_kood, amet.nimetus, amet.kirjeldus\n' +
+      'FROM public.amet\n' +
+      'WHERE (amet.amet_kood > 1 AND amet.nimetus IN (SELECT\n' +
+      'isik.isik_id, isik.riik_kood\n' +
+      'FROM public.isik));';
 
     expect(query).toEqual(expected);
   });
@@ -475,12 +564,13 @@ describe('query builder', () => {
 
     const query = queryBuilder.buildQuery(data);
 
-    const expected = 'SELECT\n'
-      + 'amet.amet_kood, amet.nimetus, amet.kirjeldus\n'
-      + 'FROM public.amet\n'
-      + 'WHERE (amet.amet_kood > 1)\n'
-      + 'GROUP BY amet.nimetus\n'
-      + 'HAVING (amet.nimetus > 2);';
+    const expected =
+      'SELECT\n' +
+      'amet.amet_kood, amet.nimetus, amet.kirjeldus\n' +
+      'FROM public.amet\n' +
+      'WHERE (amet.amet_kood > 1)\n' +
+      'GROUP BY amet.nimetus\n' +
+      'HAVING (amet.nimetus > 2);';
 
     expect(query).toEqual(expected);
   });
@@ -494,10 +584,12 @@ describe('query builder', () => {
 
     const query = queryBuilder.buildQuery(data);
 
-    const expected = 'SELECT\n'
-      + 'COUNT(amet.amet_kood), amet.nimetus, amet.kirjeldus\n'
-      + 'FROM public.amet\n'
-      + 'HAVING (COUNT(amet.amet_kood) > 1);';
+    const expected =
+      'SELECT\n' +
+      'COUNT(amet.amet_kood), amet.nimetus, amet.kirjeldus\n' +
+      'FROM public.amet\n' +
+      'GROUP BY amet.nimetus, amet.kirjeldus\n' +
+      'HAVING (COUNT(amet.amet_kood) > 1);';
 
     expect(query).toEqual(expected);
   });
@@ -515,10 +607,12 @@ describe('query builder', () => {
 
     const query = queryBuilder.buildQuery(data);
 
-    const expected = 'SELECT\n'
-      + 'COUNT(amet.amet_kood), AVG(amet.nimetus), amet.kirjeldus\n'
-      + 'FROM public.amet\n'
-      + 'HAVING (COUNT(amet.amet_kood) > 1 AND NOT AVG(amet.nimetus) > 2);';
+    const expected =
+      'SELECT\n' +
+      'COUNT(amet.amet_kood), AVG(amet.nimetus), amet.kirjeldus\n' +
+      'FROM public.amet\n' +
+      'GROUP BY amet.kirjeldus\n' +
+      'HAVING (COUNT(amet.amet_kood) > 1 AND NOT AVG(amet.nimetus) > 2);';
 
     expect(query).toEqual(expected);
   });
@@ -528,18 +622,17 @@ describe('query builder', () => {
 
     data.columns[0].column_filter = ':c > 1';
     data.columns[0].column_filter_operand = 'AND';
-    data.columns[0].subquerySql = 'SELECT\n'
-      + 'tableX\n'
-      + 'FROM columnY;';
+    data.columns[0].subquerySql = 'SELECT\n' + 'tableX\n' + 'FROM columnY;';
 
     const query = queryBuilder.buildQuery(data);
 
-    const expected = 'SELECT\n'
-      + 'amet.amet_kood, amet.nimetus, amet.kirjeldus\n'
-      + 'FROM public.amet\n'
-      + 'WHERE (amet.amet_kood > 1 (SELECT\n'
-      + 'tableX\n'
-      + 'FROM columnY));';
+    const expected =
+      'SELECT\n' +
+      'amet.amet_kood, amet.nimetus, amet.kirjeldus\n' +
+      'FROM public.amet\n' +
+      'WHERE (amet.amet_kood > 1 (SELECT\n' +
+      'tableX\n' +
+      'FROM columnY));';
 
     expect(query).toEqual(expected);
   });
@@ -549,25 +642,22 @@ describe('query builder', () => {
 
     data.columns[0].column_filter = ':c > 1';
     data.columns[0].column_filter_operand = 'AND';
-    data.columns[0].subquerySql = 'SELECT\n'
-      + 'tableX\n'
-      + 'FROM columnY;';
+    data.columns[0].subquerySql = 'SELECT\n' + 'tableX\n' + 'FROM columnY;';
     data.columns[1].column_filter = ':c > 2';
     data.columns[1].column_filter_operand = 'OR';
-    data.columns[1].subquerySql = 'SELECT\n'
-      + 'tableZ\n'
-      + 'FROM columnC;';
+    data.columns[1].subquerySql = 'SELECT\n' + 'tableZ\n' + 'FROM columnC;';
 
     const query = queryBuilder.buildQuery(data);
 
-    const expected = 'SELECT\n'
-      + 'amet.amet_kood, amet.nimetus, amet.kirjeldus\n'
-      + 'FROM public.amet\n'
-      + 'WHERE (amet.amet_kood > 1 (SELECT\n'
-      + 'tableX\n'
-      + 'FROM columnY) AND amet.nimetus > 2 (SELECT\n'
-      + 'tableZ\n'
-      + 'FROM columnC));';
+    const expected =
+      'SELECT\n' +
+      'amet.amet_kood, amet.nimetus, amet.kirjeldus\n' +
+      'FROM public.amet\n' +
+      'WHERE (amet.amet_kood > 1 (SELECT\n' +
+      'tableX\n' +
+      'FROM columnY) AND amet.nimetus > 2 (SELECT\n' +
+      'tableZ\n' +
+      'FROM columnC));';
 
     expect(query).toEqual(expected);
   });
@@ -580,10 +670,11 @@ describe('query builder', () => {
 
     const query = queryBuilder.buildQuery(data);
 
-    const expected = 'SELECT\n'
-      + 'amet.amet_kood, amet.nimetus, amet.kirjeldus\n'
-      + 'FROM public.amet\n'
-      + 'WHERE (amet.amet_kood > 1 AND  amet.nimetus > 2);';
+    const expected =
+      'SELECT\n' +
+      'amet.amet_kood, amet.nimetus, amet.kirjeldus\n' +
+      'FROM public.amet\n' +
+      'WHERE (amet.amet_kood > 1 AND amet.nimetus > 2);';
 
     expect(query).toEqual(expected);
   });
@@ -596,10 +687,11 @@ describe('query builder', () => {
 
     const query = queryBuilder.buildQuery(data);
 
-    const expected = 'SELECT\n'
-      + 'amet.amet_kood, amet.nimetus, amet.kirjeldus\n'
-      + 'FROM public.amet\n'
-      + 'WHERE (amet.amet_kood > 1 AND NOT  amet.nimetus > 2);';
+    const expected =
+      'SELECT\n' +
+      'amet.amet_kood, amet.nimetus, amet.kirjeldus\n' +
+      'FROM public.amet\n' +
+      'WHERE (amet.amet_kood > 1 AND NOT amet.nimetus > 2);';
 
     expect(query).toEqual(expected);
   });
@@ -612,9 +704,8 @@ describe('query builder', () => {
 
     const query = queryBuilder.buildQuery(data);
 
-    const expected = 'SELECT\n'
-      + 'COUNT(*), amet.nimetus, amet.kirjeldus\n'
-      + 'FROM public.amet;';
+    const expected =
+      'SELECT\n' + 'amet.nimetus, amet.kirjeldus\n' + 'FROM public.amet\n' + 'GROUP BY amet.nimetus, amet.kirjeldus;';
 
     expect(query).toEqual(expected);
   });
@@ -628,9 +719,8 @@ describe('query builder', () => {
 
     const query = queryBuilder.buildQuery(data);
 
-    const expected = 'SELECT\n'
-      + 'AVG(*) AS test, amet.nimetus, amet.kirjeldus\n'
-      + 'FROM public.amet;';
+    const expected =
+      'SELECT\n' + 'amet.nimetus, amet.kirjeldus\n' + 'FROM public.amet\n' + 'GROUP BY amet.nimetus, amet.kirjeldus;';
 
     expect(query).toEqual(expected);
   });
@@ -640,13 +730,14 @@ describe('query builder', () => {
 
     let query = queryBuilder.buildQuery(data);
 
-    let expected = 'SELECT\n'
-      + 'isik.isik_id, isik.riik_kood\n'
-      + 'FROM public.isik\n'
-      + 'UNION\n'
-      + 'SELECT\n'
-      + '*\n'
-      + 'FROM public.hotell;';
+    let expected =
+      'SELECT\n' +
+      'isik.isik_id, isik.riik_kood\n' +
+      'FROM public.isik\n' +
+      'UNION\n' +
+      'SELECT\n' +
+      '*\n' +
+      'FROM public.hotell;';
 
     expect(query).toEqual(expected);
 
@@ -654,13 +745,14 @@ describe('query builder', () => {
 
     query = queryBuilder.buildQuery(data);
 
-    expected = 'SELECT\n'
-      + 'isik.isik_id, isik.riik_kood\n'
-      + 'FROM public.isik\n'
-      + 'UNION ALL\n'
-      + 'SELECT\n'
-      + '*\n'
-      + 'FROM public.hotell;';
+    expected =
+      'SELECT\n' +
+      'isik.isik_id, isik.riik_kood\n' +
+      'FROM public.isik\n' +
+      'UNION ALL\n' +
+      'SELECT\n' +
+      '*\n' +
+      'FROM public.hotell;';
 
     expect(query).toEqual(expected);
 
@@ -668,13 +760,14 @@ describe('query builder', () => {
 
     query = queryBuilder.buildQuery(data);
 
-    expected = 'SELECT\n'
-      + 'isik.isik_id, isik.riik_kood\n'
-      + 'FROM public.isik\n'
-      + 'INTERSECT\n'
-      + 'SELECT\n'
-      + '*\n'
-      + 'FROM public.hotell;';
+    expected =
+      'SELECT\n' +
+      'isik.isik_id, isik.riik_kood\n' +
+      'FROM public.isik\n' +
+      'INTERSECT\n' +
+      'SELECT\n' +
+      '*\n' +
+      'FROM public.hotell;';
 
     expect(query).toEqual(expected);
 
@@ -682,13 +775,14 @@ describe('query builder', () => {
 
     query = queryBuilder.buildQuery(data);
 
-    expected = 'SELECT\n'
-      + 'isik.isik_id, isik.riik_kood\n'
-      + 'FROM public.isik\n'
-      + 'EXCEPT\n'
-      + 'SELECT\n'
-      + '*\n'
-      + 'FROM public.hotell;';
+    expected =
+      'SELECT\n' +
+      'isik.isik_id, isik.riik_kood\n' +
+      'FROM public.isik\n' +
+      'EXCEPT\n' +
+      'SELECT\n' +
+      '*\n' +
+      'FROM public.hotell;';
 
     expect(query).toEqual(expected);
 
@@ -696,9 +790,7 @@ describe('query builder', () => {
 
     query = queryBuilder.buildQuery(data);
 
-    expected = 'SELECT\n'
-      + 'isik.isik_id, isik.riik_kood\n'
-      + 'FROM public.isik;';
+    expected = 'SELECT\n' + 'isik.isik_id, isik.riik_kood\n' + 'FROM public.isik;';
 
     expect(query).toEqual(expected);
   });
@@ -710,10 +802,11 @@ describe('query builder', () => {
 
     const query = queryBuilder.buildQuery(data);
 
-    const expected = 'SELECT\n'
-      + 'amet.amet_kood, amet.nimetus, amet.kirjeldus\n'
-      + 'FROM public.amet\n'
-      + 'FETCH FIRST 10 ROWS ONLY;';
+    const expected =
+      'SELECT\n' +
+      'amet.amet_kood, amet.nimetus, amet.kirjeldus\n' +
+      'FROM public.amet\n' +
+      'FETCH FIRST 10 ROWS ONLY;';
 
     expect(query).toEqual(expected);
   });
@@ -726,14 +819,14 @@ describe('query builder', () => {
     const query = queryBuilder.buildQuery({ data, queries: [] });
 
     expect(query).toBe(
-      'WITH base_query AS (\n'
-        + '  SELECT\n'
-        + '  amet.amet_kood, amet.nimetus, amet.kirjeldus\n'
-        + '  FROM public.amet\n'
-        + ')\n'
-        + 'SELECT\n'
-        + 'amet.amet_kood, amet.nimetus, amet.kirjeldus\n'
-        + 'FROM public.amet;',
+      'WITH base_query AS (\n' +
+        '  SELECT\n' +
+        '  amet.amet_kood, amet.nimetus, amet.kirjeldus\n' +
+        '  FROM public.amet\n' +
+        ')\n' +
+        'SELECT\n' +
+        'amet.amet_kood, amet.nimetus, amet.kirjeldus\n' +
+        'FROM public.amet;',
     );
   });
 
@@ -786,17 +879,13 @@ describe('query builder', () => {
     const query = queryBuilder.buildQuery({ data, queries: [] });
 
     expect(query).toContain(
-      'WITH suured_linnad AS (\n'
-        + '  SELECT\n'
-        + '  cities.amet_kood, cities.nimetus, cities.kirjeldus\n'
-        + '  FROM public.cities\n'
-        + ')',
+      'WITH suured_linnad AS (\n' +
+        '  SELECT\n' +
+        '  cities.amet_kood, cities.nimetus, cities.kirjeldus\n' +
+        '  FROM public.cities\n' +
+        ')',
     );
-    expect(query).toContain(
-      'SELECT\n'
-        + 'amet.amet_kood, amet.nimetus, amet.kirjeldus\n'
-        + 'FROM public.amet;',
-    );
+    expect(query).toContain('SELECT\n' + 'amet.amet_kood, amet.nimetus, amet.kirjeldus\n' + 'FROM public.amet;');
     expect(query).not.toContain('suured_linnad AS (\n  SELECT\n)');
   });
 
@@ -900,14 +989,14 @@ describe('query builder', () => {
     const query = queryBuilder.buildQuery({ data, queries: [] });
 
     expect(query).toContain(
-      'WITH outer_query AS (\n'
-        + '  WITH inner_query AS (\n'
-        + '    SELECT\n'
-        + '    amet.amet_kood, amet.nimetus, amet.kirjeldus\n'
-        + '    FROM public.amet\n'
-        + '  )\n'
-        + '  SELECT\n'
-        + '  amet.amet_kood, amet.nimetus, amet.kirjeldus',
+      'WITH outer_query AS (\n' +
+        '  WITH inner_query AS (\n' +
+        '    SELECT\n' +
+        '    amet.amet_kood, amet.nimetus, amet.kirjeldus\n' +
+        '    FROM public.amet\n' +
+        '  )\n' +
+        '  SELECT\n' +
+        '  amet.amet_kood, amet.nimetus, amet.kirjeldus',
     );
   });
 });

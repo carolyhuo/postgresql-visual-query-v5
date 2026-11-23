@@ -456,7 +456,7 @@ export const translations = {
       invalidQuery: 'Vigane "SELECT" lause',
       selectType: 'Tüübi valimine',
       setsH: 'Operatsioonid hulkadega',
-      applyToCanvasSuccess: 'SQL pargiti ja rakendati töölauale edukalt.',
+      applyToCanvasSuccess: 'SQL rakendati töölauale edukalt.',
       applySqlToCanvas: 'Teisenda SQL töölauale',
       applyToCanvasTooltip:
         'Parsib alloleva SQL-koodi ja ehitab selle põhjal visuaalse töölaua uuesti üles. Asendab hetkel töölaual oleva seisu.',

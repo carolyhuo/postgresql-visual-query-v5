@@ -98,11 +98,7 @@ describe('mapSqlAstToQueryState', () => {
       SELECT LEAD(population) OVER (ORDER BY population) AS next_population
       FROM public.city
     `;
-    const query = mapSqlAstToQueryState(
-      new Parser().astify(sql, { database: 'Postgresql' }),
-      INITIAL_STATE,
-      metadata,
-    );
+    const query = mapSqlAstToQueryState(new Parser().astify(sql, { database: 'Postgresql' }), INITIAL_STATE, metadata);
     const generatedSql = buildQuery({ data: query, queries: [] });
 
     expect(query.columns[0]).toMatchObject({
@@ -119,6 +115,46 @@ describe('mapSqlAstToQueryState', () => {
     expect(generatedSql).not.toContain('LEAD()');
   });
 
+  test('imports IN and NOT IN value lists in WHERE conditions', () => {
+    const metadata = {
+      tables: [{ table_name: 'city', table_schema: 'public', table_type: 'BASE TABLE' }],
+      columns: [{ table_name: 'city', table_schema: 'public', column_name: 'countrycode', data_type: 'text' }],
+      constraints: [],
+    };
+    const ast = new Parser().astify(
+      "SELECT countrycode FROM public.city WHERE countrycode IN ('EST', 'FIN') OR countrycode NOT IN ('USA', 'CAN')",
+      { database: 'Postgresql' },
+    );
+    const query = mapSqlAstToQueryState(ast, INITIAL_STATE, metadata);
+    const generatedSql = buildQuery({ data: query, queries: [] });
+
+    expect(query.columns[0].column_conditions).toEqual(["IN ('EST', 'FIN')", "NOT IN ('USA', 'CAN')"]);
+    expect(generatedSql).toContain("city.countrycode IN ('EST', 'FIN')");
+    expect(generatedSql).toContain("city.countrycode NOT IN ('USA', 'CAN')");
+  });
+
+  test('imports and builds ROWS window frames', () => {
+    const sql = `
+      SELECT
+        SUM(population) OVER (ORDER BY population ROWS BETWEEN UNBOUNDED PRECEDING AND CURRENT ROW) AS rows_total,
+        SUM(population) OVER (ORDER BY population ROWS BETWEEN 5 PRECEDING AND CURRENT ROW) AS rows_window
+      FROM public.city
+    `;
+    const query = mapSqlAstToQueryState(new Parser().astify(sql, { database: 'Postgresql' }), INITIAL_STATE, {
+      tables: [],
+      columns: [],
+      constraints: [],
+    });
+    const generatedSql = buildQuery({ data: query, queries: [] });
+
+    expect(query.columns.map((column) => column.window_frame)).toEqual([
+      'ROWS BETWEEN UNBOUNDED PRECEDING AND CURRENT ROW',
+      'ROWS BETWEEN 5 PRECEDING AND CURRENT ROW',
+    ]);
+    expect(generatedSql).toContain('ORDER BY "city"."population" ASC ROWS BETWEEN UNBOUNDED PRECEDING AND CURRENT ROW');
+    expect(generatedSql).toContain('ORDER BY "city"."population" ASC ROWS BETWEEN 5 PRECEDING AND CURRENT ROW');
+  });
+
   test('imports FETCH FIRST queries and preserves the row limit', () => {
     const sql = `SELECT
 DISTINCT
@@ -131,6 +167,7 @@ FETCH FIRST 50 ROWS ONLY;`;
 
     expect(query.limit).toBe(true);
     expect(query.limitValue).toBe(50);
+    expect(query.distinct).toBe(true);
     expect(buildQuery({ data: query, queries: [] })).toContain('FETCH FIRST 50 ROWS ONLY;');
   });
 
@@ -169,6 +206,182 @@ FETCH FIRST 50 ROWS ONLY;`;
     const query = mapSqlAstToQueryState(ast, INITIAL_STATE, metadata);
 
     expect(query.columns[0].column_conditions[0]).toBe('> 2000000');
+  });
+
+  test('preserves DISTINCT ON, ordering, offset, and boolean filter logic', () => {
+    const metadata = {
+      tables: [{ table_name: 'city', table_schema: 'public', table_type: 'BASE TABLE' }],
+      columns: [
+        { table_name: 'city', table_schema: 'public', column_name: 'name', data_type: 'text', ordinal_position: 1 },
+        {
+          table_name: 'city',
+          table_schema: 'public',
+          column_name: 'population',
+          data_type: 'integer',
+          ordinal_position: 2,
+        },
+      ],
+      constraints: [],
+    };
+    const ast = new Parser().astify(
+      "SELECT DISTINCT ON (name) name, population FROM public.city WHERE population > 100 OR name = 'Tallinn' ORDER BY name DESC, population ASC LIMIT 10 OFFSET 4",
+      { database: 'Postgresql' },
+    );
+    const query = mapSqlAstToQueryState(ast, INITIAL_STATE, metadata);
+    const name = query.columns.find((column) => column.column_name === 'name');
+    const population = query.columns.find((column) => column.column_name === 'population');
+    const generatedSql = buildQuery({ data: query, queries: [] });
+
+    expect(query.distinct).toBe(true);
+    expect(query.limit).toBe(true);
+    expect(query.limitValue).toBe(10);
+    expect(query.offset).toBe(4);
+    expect(name).toMatchObject({
+      column_distinct_on: true,
+      column_order: true,
+      column_order_dir: false,
+      column_order_nr: 1,
+    });
+    expect(population).toMatchObject({ column_order: true, column_order_dir: true, column_order_nr: 2 });
+    expect(generatedSql).toContain('DISTINCT ON');
+    expect(generatedSql).toContain("((city.population > 100) OR (city.name = 'Tallinn'))");
+    expect(generatedSql).toContain('OFFSET 4');
+    expect(generatedSql).toContain('FETCH FIRST 10 ROWS ONLY');
+  });
+
+  test('retains aggregate, scalar-function, arithmetic, and CASE select expressions', () => {
+    const metadata = {
+      tables: [{ table_name: 'city', table_schema: 'public', table_type: 'BASE TABLE' }],
+      columns: [
+        { table_name: 'city', table_schema: 'public', column_name: 'name', data_type: 'text', ordinal_position: 1 },
+        {
+          table_name: 'city',
+          table_schema: 'public',
+          column_name: 'population',
+          data_type: 'integer',
+          ordinal_position: 2,
+        },
+      ],
+      constraints: [],
+    };
+    const ast = new Parser().astify(
+      'SELECT COUNT(*), UPPER(name), population + 1 AS next_population, CASE WHEN population > 1 THEN 2 END AS population_case FROM public.city',
+      { database: 'Postgresql' },
+    );
+    const query = mapSqlAstToQueryState(ast, INITIAL_STATE, metadata);
+    const generatedSql = buildQuery({ data: query, queries: [] });
+
+    expect(query.columns.map((column) => column.column_name)).toEqual([
+      'COUNT(*)',
+      'UPPER(name)',
+      'population + 1',
+      'CASE WHEN population > 1 THEN 2 END',
+    ]);
+    expect(generatedSql).toContain('COUNT(*)');
+    expect(generatedSql).toContain('UPPER(city.name)');
+    expect(generatedSql).toContain('city.population + 1 AS next_population');
+    expect(generatedSql).toContain('CASE WHEN city.population > 1 THEN 2 END AS population_case');
+  });
+
+  test('preserves OFFSET-only clauses and COUNT(*) HAVING filters', () => {
+    const metadata = {
+      tables: [{ table_name: 'city', table_schema: 'public', table_type: 'BASE TABLE' }],
+      columns: [
+        { table_name: 'city', table_schema: 'public', column_name: 'name', data_type: 'text', ordinal_position: 1 },
+      ],
+      constraints: [],
+    };
+    const ast = new Parser().astify('SELECT COUNT(*) AS total FROM public.city HAVING COUNT(*) > 2 OFFSET 3', {
+      database: 'Postgresql',
+    });
+    const query = mapSqlAstToQueryState(ast, INITIAL_STATE, metadata);
+    const generatedSql = buildQuery({ data: query, queries: [] });
+
+    expect(query.limit).toBe(false);
+    expect(query.offset).toBe(3);
+    expect(generatedSql).toContain('HAVING (COUNT(*) > 2)');
+    expect(generatedSql).toContain('OFFSET 3');
+  });
+
+  test.each([
+    ['FULL OUTER JOIN', 'outer', 'FULL OUTER JOIN'],
+    ['LEFT JOIN', 'left', 'LEFT JOIN'],
+    ['RIGHT JOIN', 'right', 'RIGHT JOIN'],
+  ])('preserves %s join type', (sqlJoin, stateJoin, generatedJoin) => {
+    const metadata = {
+      tables: [
+        { table_name: 'city', table_schema: 'public', table_type: 'BASE TABLE' },
+        { table_name: 'country', table_schema: 'public', table_type: 'BASE TABLE' },
+      ],
+      columns: [
+        {
+          table_name: 'city',
+          table_schema: 'public',
+          column_name: 'country_id',
+          data_type: 'integer',
+          ordinal_position: 1,
+        },
+        { table_name: 'country', table_schema: 'public', column_name: 'id', data_type: 'integer', ordinal_position: 1 },
+      ],
+      constraints: [],
+    };
+    const ast = new Parser().astify(
+      `SELECT city.country_id FROM public.city ${sqlJoin} public.country ON city.country_id = country.id`,
+      { database: 'Postgresql' },
+    );
+    const query = mapSqlAstToQueryState(ast, INITIAL_STATE, metadata);
+    const generatedSql = buildQuery({ data: query, queries: [] });
+
+    expect(query.joins[0].type).toBe(stateJoin);
+    expect(generatedSql).toContain(generatedJoin);
+  });
+
+  test('preserves CROSS JOIN without an ON condition', () => {
+    const metadata = {
+      tables: [
+        { table_name: 'city', table_schema: 'public', table_type: 'BASE TABLE' },
+        { table_name: 'country', table_schema: 'public', table_type: 'BASE TABLE' },
+      ],
+      columns: [],
+      constraints: [],
+    };
+    const ast = new Parser().astify('SELECT * FROM public.city CROSS JOIN public.country', {
+      database: 'Postgresql',
+    });
+    const query = mapSqlAstToQueryState(ast, INITIAL_STATE, metadata);
+    const generatedSql = buildQuery({ data: query, queries: [] });
+
+    expect(query.joins[0]).toMatchObject({ type: 'cross', conditions: [] });
+    expect(generatedSql).toContain('CROSS JOIN public.country');
+  });
+
+  test.each([
+    ['UNION ALL', 'unionall'],
+    ['INTERSECT', 'intersect'],
+    ['EXCEPT', 'except'],
+  ])('preserves %s set operations', (operator, stateType) => {
+    const metadata = {
+      tables: [
+        { table_name: 'city', table_schema: 'public', table_type: 'BASE TABLE' },
+        { table_name: 'country', table_schema: 'public', table_type: 'BASE TABLE' },
+      ],
+      columns: [
+        { table_name: 'city', table_schema: 'public', column_name: 'name', data_type: 'text', ordinal_position: 1 },
+        { table_name: 'country', table_schema: 'public', column_name: 'name', data_type: 'text', ordinal_position: 1 },
+      ],
+      constraints: [],
+    };
+    const ast = new Parser().astify(`SELECT name FROM public.city ${operator} SELECT name FROM public.country`, {
+      database: 'Postgresql',
+    });
+    const query = mapSqlAstToQueryState(ast, INITIAL_STATE, metadata);
+    const generatedSql = buildQuery({ data: query, queries: [] });
+
+    expect(query.sets).toHaveLength(1);
+    expect(query.sets[0]).toMatchObject({ type: stateType });
+    expect(query.sets[0].query.tables[0].table_name).toBe('country');
+    expect(generatedSql).toContain(`\n${operator}\n`);
+    expect(generatedSql).toContain('FROM public.country');
   });
 
   test('maps HAVING criteria onto aggregate columns inside CTEs', () => {

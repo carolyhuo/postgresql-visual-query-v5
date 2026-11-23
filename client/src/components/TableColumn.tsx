@@ -22,7 +22,7 @@ const TableColumn: React.FC<TableColumnProps> = ({ id, data }) => {
   const query = useAppSelector((state) => state.query);
 
   const [toggleStatus, setToggleStatus] = useState(false);
-  const [target] = useState(id);
+  const [typeButton, setTypeButton] = useState<HTMLButtonElement | null>(null);
   const [foreignKeys] = useState(() =>
     data.constraints.filter((constraint) => constraint.constraint_type.localeCompare('FOREIGN KEY') === 0),
   );
@@ -135,7 +135,8 @@ const TableColumn: React.FC<TableColumnProps> = ({ id, data }) => {
         <Button
           color={btnSelected}
           className="text-left d-flex flex-row align-items-center w-100 px-1 border"
-          id={`${target}-type`}
+          id={`${id}-type`}
+          innerRef={setTypeButton}
           onClick={handleOnChange}
         >
           {data.constraints.some((c) => c.constraint_type.localeCompare('PRIMARY KEY') === 0) && (
@@ -150,21 +151,23 @@ const TableColumn: React.FC<TableColumnProps> = ({ id, data }) => {
             <div className="text-truncate">{data.column_name}</div>
           </div>
         </Button>
-        <Tooltip
-          placement="left"
-          isOpen={toggleStatus}
-          target={`${target}-type`}
-          toggle={toggle}
-          modifiers={{
-            preventOverflow: { enabled: false },
-            hide: { enabled: false },
-          }}
-          delay={{ show: 0, hide: 0 }}
-        >
-          {data.data_type}
-        </Tooltip>
+        {typeButton && (
+          <Tooltip
+            placement="left"
+            isOpen={toggleStatus}
+            target={typeButton}
+            toggle={toggle}
+            modifiers={{
+              preventOverflow: { enabled: false },
+              hide: { enabled: false },
+            }}
+            delay={{ show: 0, hide: 0 }}
+          >
+            {data.data_type}
+          </Tooltip>
+        )}
         {foreignKeys.length > 0 && (
-          <Button outline color="info" id={target} type="button">
+          <Button outline color="info" id={id} type="button">
             <FontAwesomeIcon icon={'external-link-square-alt' as IconProp} />
           </Button>
         )}
