@@ -1,5 +1,5 @@
 import React from 'react';
-import { shallow } from 'enzyme';
+import { mountWithProviders } from '../utils/testRenderUtils';
 import { TableColumnPopover } from '../../components/TableColumnPopover';
 
 describe('Component: TableColumnPopover', () => {
@@ -26,7 +26,7 @@ describe('Component: TableColumnPopover', () => {
   });
 
   test('TableColumnPopover render with default props', () => {
-    component = shallow(<TableColumnPopover {...props} />);
+    component = mountWithProviders(<TableColumnPopover {...props} />);
 
     expect(component).toMatchSnapshot();
   });

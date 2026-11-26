@@ -1,4 +1,4 @@
-import { writeFile } from 'fs/promises';
+import { mkdir, writeFile } from 'fs/promises';
 import { resolve } from 'path';
 import { performance } from 'perf_hooks';
 import { Pool, PoolClient } from 'pg';
@@ -239,7 +239,9 @@ const run = async (): Promise<void> => {
   }
 
   const report = createReport(results);
-  const reportPath = resolve(process.cwd(), 'src/validation/results.md');
+  const reportDirectory = resolve(process.cwd(), 'artifacts/semantic-validation');
+  await mkdir(reportDirectory, { recursive: true });
+  const reportPath = resolve(reportDirectory, 'results.md');
   await writeFile(reportPath, report, 'utf8');
   console.log(`\nReport saved to ${reportPath}`);
 

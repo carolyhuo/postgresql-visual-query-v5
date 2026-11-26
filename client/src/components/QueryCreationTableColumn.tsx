@@ -8,15 +8,27 @@ import { QueryColumnType } from '../types/queryTypes';
 import { FontAwesomeIcon } from '@fortawesome/react-fontawesome';
 import { faGripVertical } from '@fortawesome/free-solid-svg-icons';
 import { Draggable } from 'react-beautiful-dnd';
-import { getScalarFunctions, getAggregateFunctions, getAvailableWindowFunctions } from '../utils/functionUtils';
+import { getScalarFunctions, getAggregateFunctions, getAvailableWindowFunctions, splitWindowPartition } from '../utils/functionUtils';
 import { translations } from '../utils/translations';
 
 const quoteIdentifier = (identifier: string) => `"${identifier.replace(/"/g, '""')}"`;
 
-const QueryCreationTableColumn: React.FC<{ data: QueryColumnType; id: string; index: number }> = ({
+interface QueryCreationTableColumnProps {
+  data: QueryColumnType;
+  id: string;
+  index: number;
+  conditionCount: number;
+  conditionRowHeight: number;
+  partitionRowHeight: number;
+}
+
+const QueryCreationTableColumn: React.FC<QueryCreationTableColumnProps> = ({
   data,
   id,
   index,
+  conditionCount,
+  conditionRowHeight,
+  partitionRowHeight,
 }) => {
   const dispatch = useAppDispatch();
   const { columns, queries, query, language } = useAppSelector((store) => ({
@@ -26,41 +38,65 @@ const QueryCreationTableColumn: React.FC<{ data: QueryColumnType; id: string; in
     query: store.query,
     language: store.settings.language,
   }));
-  const maxConditions = Math.max(...columns.map((col) => col.column_conditions.length), data.column_conditions.length);
   const [filterValid, setFilterValid] = useState(true);
 
   const scalarFunctions = getScalarFunctions();
   const singleLineFunctions = getAggregateFunctions();
-  const availableWindowFunctions = useMemo(() => getAvailableWindowFunctions(data.data_type || ''), [data.data_type]);
-  const windowColumns = useMemo(
-    () =>
-      columns.filter(
-        (column) =>
+  const availableWindowFunctions = getAvailableWindowFunctions(data.data_type || '');
+  const windowFunctionOptions = Array.from(new Set([
+    ...availableWindowFunctions,
+    ...(data.window_function_name ? [data.window_function_name] : []),
+  ]));
+  const partitionKeys = data.is_window_function ? splitWindowPartition(data.window_partition_by) : [];
+  const [windowArguments, setWindowArguments] = useState(data.window_function_arguments || '');
+  const [windowPartition, setWindowPartition] = useState(data.window_partition_by || '');
+  const [windowSort, setWindowSort] = useState(data.window_order_by || '');
+  const [aggregateFilter, setAggregateFilter] = useState(data.aggregate_filter || '');
+  const [useSqlSort, setUseSqlSort] = useState(false);
+  const [windowFrame, setWindowFrame] = useState(data.window_frame || '');
+  useEffect(() => {
+    setWindowArguments(data.window_function_arguments || '');
+    setWindowFrame(data.window_frame || '');
+  }, [query.activeTab, data.window_function_name, data.window_function_arguments, data.window_frame]);
+  const windowColumnOptions = useMemo(() => {
+    const sourceColumns = query.tables.flatMap((table) =>
+      table.columns.map((column) => ({
+        ...column,
+        table_name: table.table_name,
+        table_alias: table.table_alias,
+      })),
+    );
+    return Array.from(new Map(
+      [...sourceColumns, ...columns]
+        .filter((column) =>
           column.column_name && column.column_name !== '*' && column.column_name === column.column_name_original,
-      ),
-    [columns],
-  );
-  const windowColumnOptions = useMemo(
-    () =>
-      Array.from(
-        new Map(
-          windowColumns.map((column) => {
-            const tableRef = column.table_alias || column.table_name;
-            const columnRef = tableRef
-              ? `${quoteIdentifier(tableRef)}.${quoteIdentifier(column.column_name)}`
-              : quoteIdentifier(column.column_name);
-            const label = `${tableRef ? `${tableRef}.` : ''}${column.column_name}${
-              column.column_alias ? ` (${column.column_alias})` : ''
-            }`;
-
-            return [columnRef, label] as const;
-          }),
-        ).entries(),
-      ),
-    [windowColumns],
-  );
+        )
+        .map((column) => {
+          const tableRef = column.table_alias || column.table_name;
+          const columnRef = tableRef
+            ? `${quoteIdentifier(tableRef)}.${quoteIdentifier(column.column_name)}`
+            : quoteIdentifier(column.column_name);
+          const label = `${tableRef ? `${tableRef}.` : ''}${column.column_name}${
+            column.column_alias ? ` (${column.column_alias})` : ''
+          }`;
+          return [columnRef, label] as const;
+        }),
+    ).entries());
+  }, [columns, query.tables]);
   const windowOrderDirection = data.window_order_by?.match(/\s+(ASC|DESC)$/i)?.[1]?.toUpperCase() || 'ASC';
+  useEffect(() => {
+    setUseSqlSort(false);
+  }, [query.activeTab, query.id, data.window_function_name]);
+  useEffect(() => {
+    setWindowPartition(data.window_partition_by || '');
+    setWindowSort(data.window_order_by || '');
+    setAggregateFilter(data.aggregate_filter || '');
+  }, [query.activeTab, data.window_order_by, data.aggregate_filter, data.window_partition_by]);
   const windowOrderColumn = data.window_order_by?.replace(/\s+(ASC|DESC)$/i, '') || '';
+
+  const advancedPartition = partitionKeys.some((key) => !windowColumnOptions.some(([value]) => value === key));
+  const advancedWindowOrder = useSqlSort || Boolean(windowOrderColumn &&
+    !windowColumnOptions.some(([value]) => value === windowOrderColumn));
 
   const [conditionsData, setConditionsData] = useState<string[]>(data.column_conditions);
   const [showQuerySuggestions, setShowQuerySuggestions] = useState<boolean>(false);
@@ -304,7 +340,10 @@ const QueryCreationTableColumn: React.FC<{ data: QueryColumnType; id: string; in
 
   const updateWindowSettings = (
     updates: Partial<
-      Pick<QueryColumnType, 'is_window_function' | 'window_function_name' | 'window_partition_by' | 'window_order_by'>
+      Pick<QueryColumnType,
+        'is_window_function' | 'window_function_name' | 'window_partition_by' |
+        'window_order_by' | 'window_function_arguments' | 'window_frame' | 'aggregate_filter'
+      >
     >,
   ) => {
     dispatch(updateColumn({ ..._.cloneDeep(data), ...updates }));
@@ -492,12 +531,15 @@ const QueryCreationTableColumn: React.FC<{ data: QueryColumnType; id: string; in
               <select
                 aria-label={translations[language.code].queryBuilder.windowFunctionLabel}
                 value={data.window_function_name || ''}
-                onChange={(e) => updateWindowSettings({ window_function_name: e.target.value })}
+                onChange={(e) => updateWindowSettings({
+                  window_function_name: e.target.value,
+                  window_function_arguments: undefined,
+                })}
                 className="form-control form-control-sm ml-1"
                 disabled={!data.is_window_function}
               >
                 <option value="">{translations[language.code].queryBuilder.selectFunction}</option>
-                {availableWindowFunctions.map((func) => (
+                {windowFunctionOptions.map((func) => (
                   <option key={func} value={func}>
                     {func}
                   </option>
@@ -506,30 +548,88 @@ const QueryCreationTableColumn: React.FC<{ data: QueryColumnType; id: string; in
             </div>
           </div>
 
-          {/* Window PARTITION BY */}
           <div style={{ minHeight: '56px', padding: '0.5rem', borderBottom: '1px solid #ddd' }}>
-            <select
-              aria-label={translations[language.code].queryBuilder.partitionByLabel}
-              value={data.window_partition_by || ''}
-              onChange={(e) => updateWindowSettings({ window_partition_by: e.target.value })}
-              className="form-control"
+            <Input
+              aria-label={translations[language.code].queryBuilder.windowArgumentsLabel}
+              value={windowArguments}
+              onChange={(e) => setWindowArguments(e.target.value)}
+              onBlur={() => {
+                const value = windowArguments.trim();
+                if (value !== (data.window_function_arguments || '')) {
+                  updateWindowSettings({ window_function_arguments: value || undefined });
+                }
+              }}
               disabled={!data.is_window_function}
-            >
-              <option value="">{translations[language.code].queryBuilder.noWindowColumn}</option>
-              {data.window_partition_by && !windowColumnOptions.some(([value]) => value === data.window_partition_by) && (
-                <option value={data.window_partition_by}>{data.window_partition_by}</option>
-              )}
-              {windowColumnOptions.map(([value, label]) => (
-                <option key={value} value={value}>
-                  {label}
-                </option>
-              ))}
-            </select>
+            />
+          </div>
+
+          {/* Window PARTITION BY */}
+          <div style={{ height: partitionRowHeight, padding: '0.5rem', borderBottom: '1px solid #ddd' }}>
+            {advancedPartition ? (
+              <Input
+                aria-label={translations[language.code].queryBuilder.partitionByLabel + ' 1'}
+                value={windowPartition}
+                onChange={(event) => setWindowPartition(event.target.value)}
+                onBlur={() => {
+                  const value = windowPartition.trim();
+                  if (value !== (data.window_partition_by || '')) updateWindowSettings({ window_partition_by: value });
+                }}
+              />
+            ) : [...partitionKeys, ''].map((key, index) => (
+              <div className="d-flex mb-1" key={index}>
+                <select
+                  aria-label={`${translations[language.code].queryBuilder.partitionByLabel} ${index + 1}`}
+                  value={key}
+                  onChange={(e) => {
+                    const keys = [...partitionKeys];
+                    keys[index] = e.target.value;
+                    updateWindowSettings({ window_partition_by: keys.filter(Boolean).join(', ') });
+                  }}
+                  className="form-control"
+                  disabled={!data.is_window_function}
+                >
+                  <option value="">{translations[language.code].queryBuilder.noWindowColumn}</option>
+                  {windowColumnOptions.map(([value, label]) => (
+                    <option key={value} value={value} disabled={value !== key && partitionKeys.includes(value)}>
+                      {label}
+                    </option>
+                  ))}
+                </select>
+                {key && index > 0 && (
+                  <Button
+                    type="button"
+                    size="sm"
+                    color="light"
+                    className="ml-1"
+                    aria-label={translations[language.code].queryBuilder.movePartitionUp}
+                    onClick={() => {
+                      const keys = [...partitionKeys];
+                      [keys[index - 1], keys[index]] = [keys[index], keys[index - 1]];
+                      updateWindowSettings({ window_partition_by: keys.join(', ') });
+                    }}
+                  >
+                    ↑
+                  </Button>
+                )}
+              </div>
+            ))}
           </div>
 
           {/* Window ORDER BY */}
           <div style={{ minHeight: '56px', padding: '0.5rem', borderBottom: '1px solid #ddd' }}>
             <div className="d-flex">
+              {advancedWindowOrder ? (
+                <Input
+                  aria-label={translations[language.code].queryBuilder.windowOrderByLabel}
+                  disabled={!data.is_window_function}
+                  value={windowSort}
+                  onChange={(e) => setWindowSort(e.target.value)}
+                  onBlur={() => {
+                    const value = windowSort.trim();
+                    if (value !== (data.window_order_by || '')) updateWindowSettings({ window_order_by: value });
+                  }}
+                />
+              ) : <>
               <select
                 aria-label={translations[language.code].queryBuilder.windowOrderByLabel}
                 value={windowOrderColumn}
@@ -542,9 +642,6 @@ const QueryCreationTableColumn: React.FC<{ data: QueryColumnType; id: string; in
                 disabled={!data.is_window_function}
               >
                 <option value="">{translations[language.code].queryBuilder.noWindowColumn}</option>
-                {windowOrderColumn && !windowColumnOptions.some(([value]) => value === windowOrderColumn) && (
-                  <option value={windowOrderColumn}>{windowOrderColumn}</option>
-                )}
                 {windowColumnOptions.map(([value, label]) => (
                   <option key={value} value={value}>
                     {label}
@@ -569,7 +666,44 @@ const QueryCreationTableColumn: React.FC<{ data: QueryColumnType; id: string; in
               >
                 {windowOrderDirection}
               </Button>
+              </>}
+              {!advancedWindowOrder && (
+                <Button size="sm" color="light" type="button" className="ml-1"
+                  aria-label={translations[language.code].queryBuilder.editWindowOrderSql}
+                  title={translations[language.code].queryBuilder.editWindowOrderSql}
+                  disabled={!data.is_window_function}
+                  onClick={() => setUseSqlSort(true)}
+                >
+                  SQL
+                </Button>
+              )}
             </div>
+          </div>
+
+          <div style={{ minHeight: '56px', padding: '0.5rem', borderBottom: '1px solid #ddd' }}>
+            <Input
+              aria-label={translations[language.code].queryBuilder.windowFrameLabel}
+              value={windowFrame}
+              onChange={(e) => setWindowFrame(e.target.value)}
+              onBlur={() => {
+                const value = windowFrame.trim();
+                if (value !== (data.window_frame || '')) updateWindowSettings({ window_frame: value });
+              }}
+              disabled={!data.is_window_function}
+            />
+          </div>
+
+          <div style={{ minHeight: '56px', padding: '0.5rem', borderBottom: '1px solid #ddd' }}>
+            <Input
+              aria-label={translations[language.code].queryBuilder.aggregateFilterLabel}
+              value={aggregateFilter}
+              onChange={(e) => setAggregateFilter(e.target.value)}
+              onBlur={() => {
+                const value = aggregateFilter.trim();
+                if (value !== (data.aggregate_filter || '')) updateWindowSettings({ aggregate_filter: value });
+              }}
+              disabled={!data.column_aggregate && !data.is_window_function}
+            />
           </div>
 
           {/* Scalar function */}
@@ -592,6 +726,20 @@ const QueryCreationTableColumn: React.FC<{ data: QueryColumnType; id: string; in
               ))}
             </select>
           </div>
+
+          {query.explicitGrouping && (
+            <div style={{ minHeight: '56px', padding: '0.5rem', borderBottom: '1px solid #ddd' }}>
+              <CustomInput
+                type="checkbox"
+                id={'group-by-' + id}
+                label="GROUP BY"
+                checked={data.column_group_by}
+                disabled={data.fullPredicate}
+                onChange={handleSwitch}
+                name="column_group_by"
+              />
+            </div>
+          )}
 
           {/* Sort */}
           <div style={{ minHeight: '56px', padding: '0.5rem', borderBottom: '1px solid #ddd' }}>
@@ -651,7 +799,7 @@ const QueryCreationTableColumn: React.FC<{ data: QueryColumnType; id: string; in
               id={`show-${id}`}
               label={translations[language.code].queryBuilder.showLabel}
               checked={data.display_in_query}
-              disabled={isCanShowDisabled}
+              disabled={isCanShowDisabled || data.fullPredicate}
               onChange={handleSwitch}
               name="display_in_query"
             />
@@ -670,72 +818,78 @@ const QueryCreationTableColumn: React.FC<{ data: QueryColumnType; id: string; in
           </div>
 
           {/* Criteria */}
-          {Array.from({ length: maxConditions }).map((_, i) => (
+          {Array.from({ length: conditionCount }, (_, i) => (
             <div
               key={i}
               style={{
-                height: data.column_aggregate ? '72px' : '56px',
-                padding: '0.35rem 0.5rem',
+                height: conditionRowHeight,
+                padding: '0 0.5rem',
                 borderBottom: '1px solid #ddd',
+                display: 'grid',
+                gridTemplateRows: 'minmax(0, 1fr) auto minmax(0, 1fr)',
               }}
             >
               {data.column_aggregate && (
-                <small className="d-block text-muted text-truncate mb-1">
+                <small id={`having-filter-${id}-${i}`} className="text-muted text-truncate" style={{ alignSelf: 'end' }}>
                   {translations[language.code].queryBuilder.havingFilterLabel}
                 </small>
               )}
-              <textarea
-                rows={1}
-                ref={(el) => {
-                  textareaRefs.current[i] = el;
-                }}
-                value={conditionsData[i] || ''}
-                onChange={(e) => updateFilterValue(e, i)}
-                onBlur={() => handleFilterChange(i)}
-                className={`form-control ${!filterValid && i === activeInputIndex ? 'is-invalid' : ''}`}
-                style={{
-                  resize: 'none',
-                  height: '36px',
-                  minHeight: '36px',
-                  padding: '6px 12px',
-                  fontSize: '14px',
-                  lineHeight: '1.5',
-                }}
-              />
-              {showQuerySuggestions && i === activeInputIndex && (
-                <div
-                  style={{
-                    position: 'absolute',
-                    zIndex: 1000,
-                    maxHeight: '200px',
-                    overflowY: 'auto',
-                    width: '200px',
-                    background: 'white',
-                    border: '1px solid #ccc',
-                    borderRadius: '4px',
+              <div className="position-relative" style={{ gridRow: 2 }}>
+                <textarea
+                  rows={1}
+                  ref={(el) => {
+                    textareaRefs.current[i] = el;
                   }}
-                >
-                  {getFilteredQuerySuggestions().map((queryName) => (
-                    <div
-                      key={queryName}
-                      onClick={() => handleSelectQuery(queryName)}
-                      style={{
-                        padding: '8px',
-                        cursor: 'pointer',
-                        borderBottom: '1px solid #eee',
-                      }}
-                      onMouseEnter={(e) => {
-                        e.currentTarget.style.backgroundColor = '#f0f0f0';
-                      }}
-                      onMouseLeave={(e) => {
-                        e.currentTarget.style.backgroundColor = 'white';
-                      }}
-                    >
-                      {queryName}
-                    </div>
-                  ))}
-                </div>
-              )}
+                  aria-describedby={data.column_aggregate ? `having-filter-${id}-${i}` : undefined}
+                  value={conditionsData[i] || ''}
+                  onChange={(e) => updateFilterValue(e, i)}
+                  onBlur={() => handleFilterChange(i)}
+                  className={`form-control ${!filterValid && i === activeInputIndex ? 'is-invalid' : ''}`}
+                  style={{
+                    resize: 'none',
+                    height: '36px',
+                    minHeight: '36px',
+                    padding: '6px 12px',
+                    fontSize: '14px',
+                    lineHeight: '1.5',
+                  }}
+                />
+                {showQuerySuggestions && i === activeInputIndex && (
+                  <div
+                    style={{
+                      position: 'absolute',
+                      top: '100%',
+                      zIndex: 1000,
+                      maxHeight: '200px',
+                      overflowY: 'auto',
+                      width: '200px',
+                      background: 'white',
+                      border: '1px solid #ccc',
+                      borderRadius: '4px',
+                    }}
+                  >
+                    {getFilteredQuerySuggestions().map((queryName) => (
+                      <div
+                        key={queryName}
+                        onClick={() => handleSelectQuery(queryName)}
+                        style={{
+                          padding: '8px',
+                          cursor: 'pointer',
+                          borderBottom: '1px solid #eee',
+                        }}
+                        onMouseEnter={(e) => {
+                          e.currentTarget.style.backgroundColor = '#f0f0f0';
+                        }}
+                        onMouseLeave={(e) => {
+                          e.currentTarget.style.backgroundColor = 'white';
+                        }}
+                      >
+                        {queryName}
+                      </div>
+                    ))}
+                  </div>
+                )}
+              </div>
             </div>
           ))}
         </div>

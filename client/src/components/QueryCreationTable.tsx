@@ -7,6 +7,7 @@ import { faQuestionCircle } from '@fortawesome/free-solid-svg-icons';
 import { translations } from '../utils/translations';
 
 import QueryCreationTableColumn from './QueryCreationTableColumn';
+import { splitWindowPartition } from '../utils/functionUtils';
 import { useAppSelector, useAppDispatch } from '../hooks';
 import { switchDistinct, switchLimit, switchTies, setLimitValue, updateColumnsOrder } from '../actions/queryActions';
 // Custom tooltip styles
@@ -137,13 +138,14 @@ export const QueryCreationTable: React.FC<Record<string, never>> = () => {
   let psqlVersionNr = psqlVersion.replace('PostgreSQL ', '');
   psqlVersionNr = psqlVersionNr.split('.')[0];
   // Retrieve state using selectors
-  const { columns, distinct, limit, limitValue, withTies, language } = useAppSelector((store) => ({
+  const { columns, distinct, limit, limitValue, withTies, language, explicitGrouping } = useAppSelector((store) => ({
     columns: _.orderBy(store.query.columns, ['filter_as_having'], ['asc']),
     distinct: store.query.distinct,
     limit: store.query.limit,
     limitValue: store.query.limitValue,
     withTies: store.query.withTies,
     language: store.settings.language,
+    explicitGrouping: store.query.explicitGrouping,
   }));
   const visibleColumns = columns.filter((column) => column.column_name.toLowerCase() !== 'xmin');
 
@@ -152,9 +154,13 @@ export const QueryCreationTable: React.FC<Record<string, never>> = () => {
     setActiveTooltip(activeTooltip === tooltipId ? null : tooltipId);
   };
 
-  // Calculate maxConditions from all columns
-  const maxConditions =
-    visibleColumns.length > 0 ? Math.max(...visibleColumns.map((col) => col.column_conditions.length)) : 2;
+  const conditionCount =
+    visibleColumns.length > 0 ? Math.max(1, ...visibleColumns.map((col) => col.column_conditions.length)) : 2;
+  const conditionRowHeight = visibleColumns.some((column) => column.column_aggregate) ? 82 : 56;
+  const partitionSlots = Math.max(1, ...visibleColumns.map((column) =>
+    column.is_window_function ? splitWindowPartition(column.window_partition_by).length + 1 : 1,
+  ));
+  const partitionRowHeight = 56 + (partitionSlots - 1) * 42;
 
   // Create dynamic table labels array
   const baseLabels = [
@@ -163,9 +169,13 @@ export const QueryCreationTable: React.FC<Record<string, never>> = () => {
     { id: 'table', label: translations[language.code].queryBuilder.tableLabel },
     { id: 'aggregate', label: translations[language.code].queryBuilder.aggregateLabel },
     { id: 'window-function', label: translations[language.code].queryBuilder.windowFunctionLabel },
+    { id: 'window-arguments', label: translations[language.code].queryBuilder.windowArgumentsLabel },
     { id: 'partition-by', label: translations[language.code].queryBuilder.partitionByLabel },
     { id: 'window-order-by', label: translations[language.code].queryBuilder.windowOrderByLabel },
+    { id: 'window-frame', label: translations[language.code].queryBuilder.windowFrameLabel },
+    { id: 'aggregate-filter', label: translations[language.code].queryBuilder.aggregateFilterLabel },
     { id: 'scalar', label: translations[language.code].queryBuilder.scalarLabel },
+    ...(explicitGrouping ? [{ id: 'group-by', label: 'GROUP BY' }] : []),
     { id: 'sort', label: translations[language.code].queryBuilder.sortLabel },
     { id: 'sort-order', label: translations[language.code].queryBuilder.sortOrderLabel },
     { id: 'nulls-position', label: translations[language.code].queryBuilder.nullsPositionLabel },
@@ -177,7 +187,7 @@ export const QueryCreationTable: React.FC<Record<string, never>> = () => {
   // Add "Or" labels for remaining conditions
   const tableLabels = [
     ...baseLabels,
-    ...Array(maxConditions - 1)
+    ...Array(conditionCount - 1)
       .fill(null)
       .map(() => ({
         id: `or-1`,
@@ -216,7 +226,10 @@ export const QueryCreationTable: React.FC<Record<string, never>> = () => {
   return (
     <div onClick={() => activeTooltip && setActiveTooltip(null)}>
       <DragDropContext onDragEnd={onDragEnd}>
-        <div className="query-table-container" style={{ display: 'flex', overflowX: 'auto', width: '100%' }}>
+        <div
+          className="query-table-container"
+          style={{ display: 'flex', overflowX: 'auto', width: '100%', borderTop: '1px solid #dee2e6' }}
+        >
           {/* Labels column */}
           <div
             className="labels-column"
@@ -230,7 +243,8 @@ export const QueryCreationTable: React.FC<Record<string, never>> = () => {
               <div
                 key={index}
                 style={{
-                  height: label.id === 'criteria' || label.id.startsWith('or-') ? '82px' : '56px',
+                  height: label.id === 'partition-by' ? partitionRowHeight
+                    : label.id === 'criteria' || label.id.startsWith('or-') ? conditionRowHeight : 56,
                   padding: '0.75rem',
                   borderBottom: '1px solid #ddd',
                   display: 'flex',
@@ -263,6 +277,7 @@ export const QueryCreationTable: React.FC<Record<string, never>> = () => {
                   flexGrow: 1,
                   border: '1px solid #dee2e6',
                   borderLeft: 'none',
+                  borderTop: 'none',
                   position: 'relative',
                 }}
               >
@@ -277,6 +292,9 @@ export const QueryCreationTable: React.FC<Record<string, never>> = () => {
                     data={column}
                     id={`query-column-${column.id}`}
                     index={index}
+                    conditionCount={conditionCount}
+                    conditionRowHeight={conditionRowHeight}
+                    partitionRowHeight={partitionRowHeight}
                   />
                 ))}
                 {provided.placeholder}

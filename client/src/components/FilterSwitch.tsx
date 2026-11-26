@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React from 'react';
 import { CustomInput } from 'reactstrap';
 import { updateColumn } from '../actions/queryActions';
 import { useAppSelector, useAppDispatch } from '../hooks';
@@ -10,21 +10,12 @@ interface FilterSwitchProps {
 }
 
 const FilterSwitch: React.FC<FilterSwitchProps> = ({ column, only }) => {
-  const [returning, setReturning] = useState(column.returning);
-  const [returningOnly, setReturningOnly] = useState(column.returningOnly);
   const returningAll = useAppSelector((state) => state.query.returning);
   const dispatch = useAppDispatch();
 
   const handleChange = () => {
-    if (only) {
-      column.returningOnly = !column.returningOnly;
-      setReturningOnly((current) => !current);
-      dispatch(updateColumn(column));
-    } else {
-      column.returning = !column.returning;
-      setReturning((current) => !current);
-      dispatch(updateColumn(column));
-    }
+    const field = only ? 'returningOnly' : 'returning';
+    dispatch(updateColumn({ ...column, [field]: !column[field] }));
   };
 
   return (
@@ -33,7 +24,7 @@ const FilterSwitch: React.FC<FilterSwitchProps> = ({ column, only }) => {
       name={only ? 'returningOnly' : 'returning'}
       key={column.id}
       type="switch"
-      checked={only ? returningOnly : returning}
+      checked={only ? column.returningOnly : column.returning}
       disabled={only ? false : returningAll}
       onChange={handleChange}
     />

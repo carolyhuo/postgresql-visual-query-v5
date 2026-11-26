@@ -1,12 +1,16 @@
 import React from 'react';
-import { shallow } from 'enzyme';
-import { ResultTabs } from '../../components/ResultTabs';
+import { mountWithProviders } from '../utils/testRenderUtils';
+import ResultTabs from '../../components/ResultTabs';
+
+jest.mock('react-codemirror2', () => ({ UnControlled: () => null }));
 
 describe('Component: ResultTabs', () => {
   let component;
 
   test('ResultTabs resndes with default props', () => {
-    component = shallow(<ResultTabs language={{ code: 'eng' }} />);
+    component = mountWithProviders(
+      <ResultTabs previewRequestId={0} onReturnToEditor={jest.fn()} />,
+    );
 
     expect(component).toMatchSnapshot();
   });

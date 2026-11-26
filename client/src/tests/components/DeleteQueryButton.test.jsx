@@ -1,24 +1,17 @@
 import React from 'react';
-import { shallow } from 'enzyme';
-import { DeleteQueryButton } from '../../components/DeleteQueryButton';
+import { createTestStore, mountWithProviders } from '../utils/testRenderUtils';
+import DeleteQueryButton from '../../components/DeleteQueryButton';
 
 describe('Component: DeleteQueryButton', () => {
   let component;
-  let props;
+  let store;
 
   beforeEach(() => {
-    props = {
-      deleteQuery: jest.fn(),
-      deleteQueries: jest.fn(),
-      removeMainFromQueries: jest.fn(),
-      setActiveQuery: jest.fn(),
-      queries: [{
-        id: 0,
-        queryName: 'Main',
-      }],
-    };
-
-    component = shallow(<DeleteQueryButton {...props} />);
+    store = createTestStore({
+      query: { id: 2 },
+      queries: [{ id: 0, queryName: 'Main' }],
+    });
+    component = mountWithProviders(<DeleteQueryButton queryId={2} />, { store });
   });
 
   test('DeleteQueryButton renders with default props', () => {
@@ -28,33 +21,29 @@ describe('Component: DeleteQueryButton', () => {
   test('DeleteQueryButton handleOnClick calls deleteQuery once', () => {
     component.find('Button').simulate('click');
 
-    expect(props.deleteQuery.mock.calls.length).toBe(1);
+    expect(store.getActions()).toContainEqual({ type: 'DELETE_QUERY' });
   });
 
   test('DeleteQueryButton handleOnClick calls removeMainFromQueries once', () => {
     component.find('Button').simulate('click');
 
-    expect(props.removeMainFromQueries.mock.calls.length).toBe(1);
+    expect(store.getActions()).toContainEqual({ type: 'REMOVE_MAIN_FROM_QUERIES' });
   });
 
   test('DeleteQueryButton handleOnClick calls setActiveQuery once', () => {
     component.find('Button').simulate('click');
 
-    expect(props.setActiveQuery.mock.calls.length).toBe(1);
+    expect(store.getActions()).toContainEqual({
+      type: 'SET_ACTIVE_QUERY',
+      payload: { id: 0, queryName: 'Main' },
+    });
   });
 
   test('DeleteQueryButton handleOnClick should not call deleteQueries when Main query is not active', () => {
-    const newProps = {
-      ...props,
-      queries: [{
-        id: 1,
-        queryName: 'Query 1',
-      }],
-    };
-
-    component = shallow(<DeleteQueryButton {...newProps} />);
+    store = createTestStore({ query: { id: 1 }, queries: [{ id: 1, queryName: 'Query 1' }] });
+    component = mountWithProviders(<DeleteQueryButton queryId={1} />, { store });
     component.find('Button').simulate('click');
 
-    expect(props.deleteQueries.mock.calls.length).toBe(1);
+    expect(store.getActions()).toContainEqual({ type: 'DELETE_QUERIES' });
   });
 });

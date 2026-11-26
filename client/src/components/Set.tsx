@@ -1,6 +1,9 @@
-import React, { useEffect } from 'react';
+import React, { useEffect, useState } from 'react';
 import { Draggable } from 'react-beautiful-dnd';
-import { Button, Card, CardBody, Container, CustomInput, Form, FormGroup, Row, UncontrolledTooltip } from 'reactstrap';
+import {
+  Alert, Button, Card, CardBody, Container, CustomInput, Form, FormGroup, Input, Label,
+  Modal, ModalBody, ModalFooter, ModalHeader, Row, UncontrolledTooltip,
+} from 'reactstrap';
 import { FontAwesomeIcon } from '@fortawesome/react-fontawesome';
 import _ from 'lodash';
 import { useAppSelector, useAppDispatch } from '../hooks';
@@ -8,6 +11,10 @@ import { removeSet, updateSet } from '../actions/queryActions';
 import { getCorrectQueryName } from '../utils/getCorrectQueryName';
 import { SetType, QueryType } from '../types/queryTypes';
 import { translations } from '../utils/translations';
+import { visibleCtes } from '../utils/cteTableUtils';
+import { prepareCanvasImport } from '../utils/prepareCanvasImport';
+import { buildSetOperandSql } from '../utils/queryBuilder';
+import { INITIAL_STATE } from '../reducers/queryReducer';
 
 interface SetProps {
   id: string;
@@ -19,12 +26,53 @@ interface SetProps {
 
 export const Set: React.FC<SetProps> = ({ id, set, index, queryName, queryId }) => {
   const dispatch = useAppDispatch();
-  const { language, queries } = useAppSelector((state) => ({
+  const { language, queries, database, query } = useAppSelector((state) => ({
     language: state.settings.language,
+    database: state.database,
+    query: state.query,
     queries: state.queries
       .filter((query: QueryType) => query.id !== 0)
       .sort((query1: QueryType, query2: QueryType) => query1.id - query2.id),
   }));
+
+  const labels = translations[language.code].queryBuilder;
+  const [editingOperand, setEditingOperand] = useState(false);
+  const [operandSql, setOperandSql] = useState('');
+  const [operandError, setOperandError] = useState('');
+  const operandInputId = `${id}-operand-sql`;
+
+  const openOperand = () => {
+    setOperandError('');
+    try {
+      setOperandSql(buildSetOperandSql(set, queries));
+    } catch (error) {
+      setOperandSql(set.query?.sql || set.subquerySql || '');
+      setOperandError(error instanceof Error ? error.message : String(error));
+    }
+    setEditingOperand(true);
+  };
+
+  const applyOperand = () => {
+    try {
+      const operand = prepareCanvasImport(
+        operandSql,
+        { ...INITIAL_STATE, id: -1, queryName: `${queryName} ${set.type}` },
+        database,
+        queries,
+        visibleCtes(query),
+      );
+      dispatch(updateSet({
+        ...set,
+        query: operand,
+        subqueryId: 0,
+        subquerySql: operand.sql,
+        groupedOperand: true,
+      }));
+      setEditingOperand(false);
+    } catch (error) {
+      setOperandError(error instanceof Error ? error.message : String(error));
+    }
+  };
 
   useEffect(() => {
     if (set.subqueryId) {
@@ -68,6 +116,8 @@ export const Set: React.FC<SetProps> = ({ id, set, index, queryName, queryId }) 
       ..._.cloneDeep(set),
       subqueryId,
       subquerySql,
+      query: undefined,
+      groupedOperand: undefined,
     };
 
     dispatch(updateSet(newSet));
@@ -113,6 +163,7 @@ export const Set: React.FC<SetProps> = ({ id, set, index, queryName, queryId }) 
                               bsSize="sm"
                               type="select"
                               id={`${id}-set-type`}
+                              aria-label={labels.setsH}
                               onChange={handleTypeChange}
                               value={set.type}
                               key={`set-type-${id}-query-${queryId}`}
@@ -152,6 +203,9 @@ export const Set: React.FC<SetProps> = ({ id, set, index, queryName, queryId }) 
                               ))}
                             </CustomInput>
                           </FormGroup>
+                          <Button type="button" color="link" size="sm" className="px-0" onClick={openOperand}>
+                            {labels.setOperandSql}
+                          </Button>
                         </div>
                       </div>
                     </div>
@@ -169,6 +223,29 @@ export const Set: React.FC<SetProps> = ({ id, set, index, queryName, queryId }) 
           </Card>
         )}
       </Draggable>
+      <Modal isOpen={editingOperand} toggle={() => setEditingOperand(false)} size="lg">
+        <ModalHeader toggle={() => setEditingOperand(false)}>{labels.setOperandSql}</ModalHeader>
+        <ModalBody>
+          <Label for={operandInputId}>{labels.setOperandSql}</Label>
+          <Input
+            id={operandInputId}
+            type="textarea"
+            rows={8}
+            className="text-monospace"
+            value={operandSql}
+            onChange={(event) => setOperandSql(event.target.value)}
+          />
+          {operandError && <Alert color="danger" className="mt-2">{operandError}</Alert>}
+        </ModalBody>
+        <ModalFooter>
+          <Button type="button" color="secondary" onClick={() => setEditingOperand(false)}>
+            {labels.cancelCteCreation}
+          </Button>
+          <Button type="button" color="primary" onClick={applyOperand} disabled={!operandSql.trim()}>
+            {labels.applySetOperand}
+          </Button>
+        </ModalFooter>
+      </Modal>
     </div>
   );
 };

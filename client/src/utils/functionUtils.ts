@@ -1,3 +1,4 @@
+import { splitSqlList } from './sqlTokens';
 import scalarFunctionsArray from '../config/scalarFunctions.json';
 import aggregateFunctionsArray from '../config/aggregateFunctions.json';
 
@@ -7,10 +8,14 @@ const ALWAYS_AVAILABLE_WINDOW_FUNCTIONS = [
   'ROW_NUMBER',
   'RANK',
   'DENSE_RANK',
+  'PERCENT_RANK',
+  'CUME_DIST',
+  'NTILE',
   'LAG',
   'LEAD',
   'FIRST_VALUE',
   'LAST_VALUE',
+  'NTH_VALUE',
   'COUNT',
   'MIN',
   'MAX',
@@ -47,3 +52,5 @@ export const getAvailableWindowFunctions = (dataType: string): string[] => {
     ? [...ALWAYS_AVAILABLE_WINDOW_FUNCTIONS, 'SUM', 'AVG']
     : ALWAYS_AVAILABLE_WINDOW_FUNCTIONS;
 };
+
+export const splitWindowPartition = (value = ''): string[] => splitSqlList(value);

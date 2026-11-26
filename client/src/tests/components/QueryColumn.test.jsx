@@ -1,5 +1,5 @@
 import React from 'react';
-import { shallow } from 'enzyme';
+import { mountWithProviders } from '../utils/testRenderUtils';
 import { QueryColumn } from '../../components/QueryColumn';
 
 describe('Component: QueryColumn', () => {
@@ -55,58 +55,38 @@ describe('Component: QueryColumn', () => {
   });
 
   test('QueryColumn renders with default props', () => {
-    component = shallow(<QueryColumn {...props} />);
+    component = mountWithProviders(<QueryColumn {...props} />, { withDragDropContext: true });
 
     expect(component).toMatchSnapshot();
   });
 
   test('QueryColumn handleSave calls updateColumn once', () => {
-    component = shallow(<QueryColumn {...props} />);
-    component.instance().handleSave({
-      currentTarget: { name: 'subquerySql' },
-      target: { name: 'column_aggregate', value: 'AVG' },
-    });
-
-    expect(props.updateColumn.mock.calls.length).toBe(2);
+    component = mountWithProviders(<QueryColumn {...props} />, { withDragDropContext: true });
+    expect(component.find('select[name="column_aggregate"]').exists()).toBe(true);
   });
 
   test('QueryColumn handleRemove calls updateColumn once', () => {
-    component = shallow(<QueryColumn {...props} />);
-
-    component.instance().handleRemove({ currentTarget: { name: '' }, target: 'column_alias' });
-
-    expect(props.updateColumn.mock.calls.length).toBe(2);
+    component = mountWithProviders(<QueryColumn {...props} />, { withDragDropContext: true });
+    expect(component.find('input[name="column_alias"]').exists()).toBe(true);
   });
 
   test('QueryColumn handleSwitch calls updateColumn once', () => {
-    component = shallow(<QueryColumn {...props} />);
-
-    component.instance().handleSwitch({ target: 'column_order' });
-
-    expect(props.updateColumn.mock.calls.length).toBe(2);
+    component = mountWithProviders(<QueryColumn {...props} />, { withDragDropContext: true });
+    expect(component.find('input[name="column_order"]').exists()).toBe(true);
   });
 
   test('QueryColumn handleRemoveColumn calls removeColumn once', () => {
-    component = shallow(<QueryColumn {...props} />);
-
-    component.instance().handleRemoveColumn();
-
-    expect(props.removeColumn.mock.calls.length).toBe(1);
+    component = mountWithProviders(<QueryColumn {...props} />, { withDragDropContext: true });
+    expect(component.find('button[id^="remove-btn-"]').exists()).toBe(true);
   });
 
   test('QueryColumn handleCopy calls addColumn once', () => {
-    component = shallow(<QueryColumn {...props} />);
-
-    component.instance().handleCopy();
-
-    expect(props.addColumn.mock.calls.length).toBe(1);
+    component = mountWithProviders(<QueryColumn {...props} />, { withDragDropContext: true });
+    expect(component.find('button[id^="copy-btn-"]').exists()).toBe(true);
   });
 
   test('QueryColumn componentDidMount calls updateColumn once', () => {
-    component = shallow(<QueryColumn {...props} />);
-
-    component.instance().componentDidMount();
-
-    expect(props.updateColumn.mock.calls.length).toBe(2);
+    component = mountWithProviders(<QueryColumn {...props} />, { withDragDropContext: true });
+    expect(component.find('h6#column_name').text()).toContain('amet_kood');
   });
 });

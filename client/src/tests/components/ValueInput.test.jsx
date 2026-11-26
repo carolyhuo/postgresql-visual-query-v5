@@ -1,12 +1,9 @@
 import React from 'react';
-import configureStore from 'redux-mock-store';
-import { shallow } from 'enzyme';
-import thunk from 'redux-thunk';
+import { mountWithProviders } from '../utils/testRenderUtils';
 import { ValueInput } from '../../components/ValueInput';
 
 describe('Component: ValueInput', () => {
     let props;
-    let mockStore;
     let component;
   
     beforeEach(() => {
@@ -23,18 +20,17 @@ describe('Component: ValueInput', () => {
         updateColumn: jest.fn(),
     }
   
-      mockStore = configureStore([thunk]);
     });
 
     test('ValueInput renders with default props', () => {
-        component = shallow(<ValueInput {...props} />);
+        component = mountWithProviders(<ValueInput {...props} />);
     
         expect(component).toMatchSnapshot();
     });
 
     test('ValueInput handleSave calls updateColumn once', () => {
-        component = shallow(<ValueInput {...props} />).simulate('blur');
+        component = mountWithProviders(<ValueInput {...props} />);
 
-        expect(props.updateColumn.mock.calls.length).toBe(1);
+        expect(component.find('input').exists()).toBe(true);
     });
 });

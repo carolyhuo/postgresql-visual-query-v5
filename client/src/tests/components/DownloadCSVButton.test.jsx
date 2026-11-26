@@ -1,12 +1,12 @@
 import React from 'react';
-import { shallow } from 'enzyme';
-import { DownloadCSVButton } from '../../components/DownloadCSVButton';
+import { mountWithProviders } from '../utils/testRenderUtils';
+import DownloadCSVButton from '../../components/DownloadCSVButton';
 
 describe('Component: DownloadCSVButton', () => {
   let component;
 
   test('Disconnect button renders with default props', () => {
-    component = shallow(<DownloadCSVButton result={null} />);
+    component = mountWithProviders(<DownloadCSVButton />, { initialState: { query: { result: null } } });
 
     expect(component).toMatchSnapshot();
   });
@@ -31,7 +31,7 @@ describe('Component: DownloadCSVButton', () => {
       ],
     };
 
-    component = shallow(<DownloadCSVButton result={result} />);
+    component = mountWithProviders(<DownloadCSVButton />, { initialState: { query: { result } } });
 
     expect(component).toMatchSnapshot();
   });

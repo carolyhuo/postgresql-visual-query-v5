@@ -1,7 +1,25 @@
-import { CTEType, QueryColumnType, QueryTableType } from '../types/queryTypes';
+import { CTEType, QueryColumnType, QueryTableType, QueryType } from '../types/queryTypes';
 import { createEmptyColumn } from './columnUtils';
 
 export const CTE_DRAG_DATA_TYPE = 'application/x-query-cte';
+
+export const visibleCtes = (query: QueryType, includeLocal = true): CTEType[] => {
+  const ctes = query.ctes || [];
+  const index = ctes.findIndex((cte) => cte.id === query.activeTab || cte.name === query.activeTab);
+  if (index === -1) return ctes;
+  const local = includeLocal ? ctes[index].query.ctes || [] : [];
+  return [...local, ...ctes.slice(0, index)];
+};
+
+const inferredColumnName = (column: QueryColumnType) => {
+  const functionName = column.column_aggregate || column.column_single_line_function;
+  if (functionName) return functionName.toLowerCase();
+  if (column.selectLiteral !== undefined) return '?column?';
+  if (column.column_name === column.column_name_original) return column.column_name;
+  const expression = column.column_name.trim();
+  if (/^CASE\b/i.test(expression)) return 'case';
+  return expression.match(/^([a-z_][\w$]*)\s*\(/i)?.[1].toLowerCase() || '?column?';
+};
 
 export const createCteTable = (cte: CTEType, requireWildcardColumns = false): QueryTableType => {
   const selectedColumns = (cte.query?.columns || []).filter((column) => column?.display_in_query);
@@ -11,13 +29,23 @@ export const createCteTable = (cte: CTEType, requireWildcardColumns = false): Qu
   const outputs = selectedColumns.flatMap((column) => {
     if (column.column_name === '*' && !column.column_alias && !column.is_window_function && !column.column_aggregate) {
       const source = sourceTables.find((table) => table.id === column.table_id);
-      const sourceColumns = (source?.columns || []).filter((item) => item.column_name && item.column_name !== '*');
+      const definedColumns = (table?: QueryTableType) => (table?.columns || [])
+        .filter((item) => item.column_name && item.column_name !== '*')
+        .sort((a, b) => a.ordinal_position - b.ordinal_position);
+      const using = cte.query?.joins.find((join) => join.usingColumns?.length)?.usingColumns;
+      const [left, right] = sourceTables;
+      const merged = !source && column.unqualifiedProjection && using && sourceTables.length === 2
+        ? [
+          ...using.flatMap((name) => definedColumns(left).filter((item) => item.column_name === name)),
+          ...[...definedColumns(left), ...definedColumns(right)].filter((item) => !using.includes(item.column_name)),
+        ]
+        : [];
+      const sourceColumns = source ? definedColumns(source) : merged;
       if (requireWildcardColumns && !sourceColumns.length) {
         const reference = column.table_alias || column.table_name;
         throw new Error(`Cannot resolve columns for ${reference ? `${reference}.*` : '*'} in CTE "${cte.name}".`);
       }
       return sourceColumns
-        .sort((a, b) => a.ordinal_position - b.ordinal_position)
         .map((item) => ({
           name: item.column_name,
           dataType: item.data_type,
@@ -26,24 +54,40 @@ export const createCteTable = (cte: CTEType, requireWildcardColumns = false): Qu
 
     const name =
       column.column_alias ||
-      (column.selectLiteral !== undefined ? '?column?' : '') ||
-      (column.is_window_function ? `${column.window_function_name?.toLowerCase() || 'row_number'}_result` : '') ||
-      (column.column_name === '*' ? column.column_aggregate.toLowerCase() : column.column_name);
+      (column.is_window_function
+        ? `${column.window_function_name?.toLowerCase() || 'row_number'}${column.preserveWindowOutputName ? '' : '_result'}`
+        : '') ||
+      inferredColumnName(column);
     return [{ name, dataType: column.data_type }];
   });
 
-  const columns: QueryColumnType[] = outputs.map(({ name, dataType }, index) =>
-    createEmptyColumn({
-      column_name: name,
-      column_name_original: name,
+  if (cte.columnAliases && cte.columnAliases.length > outputs.length) {
+    throw new Error(`CTE "${cte.name}" declares more names than it returns.`);
+  }
+  const names = outputs.map(({ name, dataType }, index) => ({
+    name: cte.columnAliases?.[index] || name, dataType,
+  }));
+  if (cte.search) names.push({ name: cte.search.output, dataType: cte.search.order === 'DEPTH' ? 'record[]' : 'record' });
+  if (cte.cycle) {
+    names.push({ name: cte.cycle.mark, dataType: cte.cycle.markValues ? '' : 'boolean' });
+    names.push({ name: cte.cycle.path, dataType: 'record[]' });
+  }
+  if ([cte.search?.output, cte.cycle?.mark, cte.cycle?.path].filter(Boolean).some((name) =>
+    names.filter((item) => item.name === name).length > 1)) {
+    throw new Error('SEARCH or CYCLE output names must be unique in the recursive CTE.');
+  }
+  const columns: QueryColumnType[] = names.map(({ name: exposedName, dataType }, index) => {
+    return createEmptyColumn({
+      column_name: exposedName,
+      column_name_original: exposedName,
       data_type: dataType,
       ordinal_position: index + 1,
       table_name: cte.name,
       table_schema: '',
       table_alias: '',
       table_id: tableId,
-    }),
-  );
+    });
+  });
 
   return {
     id: tableId,
@@ -53,5 +97,126 @@ export const createCteTable = (cte: CTEType, requireWildcardColumns = false): Qu
     table_alias: '',
     selectIndex: 0,
     columns,
+  };
+};
+
+const asIdentifier = (token: string) => token.startsWith('"')
+  ? token.slice(1, -1).replace(/""/g, '"')
+  : token.toLowerCase();
+
+const referencesColumn = (sql: string, column: string, table: string): boolean => {
+  const tokens = sql.match(/'(?:[^']|'')*'|"(?:[^"]|"")*"|[a-z_][\w$]*|[.()]/gi) || [];
+  return tokens.some((token, index) =>
+    !token.startsWith("'") && asIdentifier(token) === column &&
+    tokens[index + 1] !== '(' && tokens[index + 1] !== '.' &&
+    (tokens[index - 1] !== '.' || asIdentifier(tokens[index - 2] || '') === table),
+  );
+};
+
+const refreshDependentQuery = (query: QueryType, replacements: ReadonlyMap<string, CTEType>): QueryType => {
+  if (!replacements.size) return query;
+
+  const visibleReplacements = new Map(replacements);
+  const ctes = query.ctes?.map((cte) => {
+    const refreshed = { ...cte, query: refreshDependentQuery(cte.query, visibleReplacements) };
+    visibleReplacements.set(cte.name, refreshed);
+    return refreshed;
+  });
+  const refreshedTables = new Map<number, QueryTableType>();
+  const tables = (query.tables || []).map((table) => {
+    const replacement = table.table_type === 'CTE' && visibleReplacements.get(table.table_name);
+    if (!replacement) return table;
+
+    const newColumns = createCteTable(replacement).columns;
+    const aliases = table.table_alias_columns || [];
+    if (aliases.length > newColumns.length) {
+      throw new Error(`CTE "${table.table_name}" no longer supplies enough columns for table alias "${table.table_alias}".`);
+    }
+    const columns = newColumns.map((column, index) => {
+      const name = aliases[index] || column.column_name;
+      return {
+        ...column,
+        id: index + 1,
+        column_name: name,
+        column_name_original: name,
+        table_id: table.id,
+        table_alias: table.table_alias,
+      };
+    });
+
+    const name = table.table_alias || table.table_name;
+    table.columns.forEach(({ column_name: oldName }) => {
+      if (oldName === '*' || columns.some((column) => column.column_name === oldName)) return;
+      const usedByColumn = (query.columns || []).some((column) => {
+        if (column.table_id === table.id && column.column_name_original === oldName) return true;
+        const expressions = [
+          column.column_name === column.column_name_original ? '' : column.column_name,
+          column.column_filter,
+          column.column_aggregate_arguments,
+          column.aggregate_filter,
+          column.window_function_arguments,
+          column.window_partition_by,
+          column.window_order_by,
+          ...(column.column_conditions || []),
+        ];
+        return expressions.some((expression) => expression && referencesColumn(expression, oldName, name));
+      });
+      const usedByJoin = (query.joins || []).some((join) => (join.conditions || []).some((condition) =>
+        (condition.main_table.id === table.id && condition.main_column === oldName) ||
+        (condition.secondary_table.id === table.id && condition.secondary_column === oldName),
+      ));
+      if (usedByColumn || usedByJoin) {
+        throw new Error(`Column "${oldName}" from CTE "${table.table_name}" is still used in "${query.queryName}".`);
+      }
+    });
+    const refreshed = { ...table, columns };
+    refreshedTables.set(table.id, refreshed);
+    return refreshed;
+  });
+
+  return {
+    ...query,
+    ctes,
+    tables,
+    columns: (query.columns || []).map((column) => {
+      const source = refreshedTables.get(column.table_id)?.columns.find(
+        (entry) => entry.column_name === column.column_name_original,
+      );
+      return source ? { ...column, data_type: source.data_type, ordinal_position: source.ordinal_position } : column;
+    }),
+    joins: (query.joins || []).map((join) => ({
+      ...join,
+      main_table: refreshedTables.get(join.main_table.id) || join.main_table,
+      conditions: join.conditions.map((condition) => ({
+        ...condition,
+        main_table: refreshedTables.get(condition.main_table.id) || condition.main_table,
+        secondary_table: refreshedTables.get(condition.secondary_table.id) || condition.secondary_table,
+      })),
+    })),
+    sets: (query.sets || []).map((set) => set.query
+      ? { ...set, query: refreshDependentQuery(set.query, visibleReplacements) }
+      : set),
+  };
+};
+
+export const replaceCteAndRefreshDependents = (
+  ctes: CTEType[],
+  replacement: CTEType,
+  main: QueryType | null | undefined,
+) => {
+  const replacements = new Map<string, CTEType>();
+  const updatedCtes = ctes.map((cte) => {
+    if (cte.id === replacement.id) {
+      replacements.set(cte.name, replacement);
+      return replacement;
+    }
+    if (!replacements.size) return cte;
+    const refreshed = { ...cte, query: refreshDependentQuery(cte.query, replacements) };
+    replacements.set(cte.name, refreshed);
+    return refreshed;
+  });
+  return {
+    ctes: updatedCtes,
+    mainQueryBackup: main && refreshDependentQuery(main, replacements),
   };
 };

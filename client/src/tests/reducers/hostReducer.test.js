@@ -19,12 +19,15 @@ describe('host reducer', () => {
 
     expect(state).toEqual({
       ...INITIAL_STATE,
-      host: 'host.host',
-      port: 8080,
       database: 'database',
       user: 'user',
-      password: 'password',
     });
+  });
+
+  test('removes legacy password values from host state', () => {
+    const state = hostReducer({ ...INITIAL_STATE, password: 'password' }, { type: 'CONNECTED' });
+
+    expect(state).toEqual({ ...INITIAL_STATE, connected: true });
   });
 
   test('DELETE_HOST deletes all host info', () => {

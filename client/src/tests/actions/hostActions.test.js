@@ -20,7 +20,8 @@ describe('host actions', () => {
       { type: actions.DELETE_QUERY },
       { type: dbActions.DELETE_DATABASE },
       { type: actions.DELETE_QUERIES },
-      { type: actions.DELETE_HOST },
+      { type: actions.DISCONNECT_FROM_DATABASE },
+      { type: 'CLOSE_ALL_TABLE_VIEWS' },
     ];
 
     store.dispatch(actions.disconnect());

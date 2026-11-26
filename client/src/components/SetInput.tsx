@@ -28,7 +28,7 @@ export const SetInput: React.FC<SetInputProps> = ({ column, enabled }) => {
       key={column.id}
       type="text"
       placeholder="NULL"
-      defaultValue=""
+      value={column.column_value || ''}
       onChange={handleChange}
       disabled={!enabled}
     />

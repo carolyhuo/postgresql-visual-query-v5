@@ -18,9 +18,24 @@ exports[`Route: QueryPage QueryPage renders with default props 1`] = `
         >
           LanguageSwitcher
           DisconnectButton
+          <button
+            aria-label={null}
+            className="w-100 mb-4 switch-db btn btn-black"
+            onClick={[Function]}
+            type="button"
+          >
+            Log out
+          </button>
         </div>
         SchemaSelector
         SearchBar
+        <h5
+          className="mt-2"
+        >
+          Database
+          : 
+          
+        </h5>
         <h5
           className="mt-2"
         >
@@ -35,8 +50,10 @@ exports[`Route: QueryPage QueryPage renders with default props 1`] = `
     </div>
     <div
       className="pr-0 col-sm-10"
+      id="query-area"
     >
       <div
+        id="query-area-scroll"
         style={
           Object {
             "height": "100%",
@@ -66,17 +83,441 @@ exports[`Route: QueryPage QueryPage renders with default props 1`] = `
           >
             NavBar
             <div
-              style={
-                Object {
-                  "minHeight": "40vh",
+              className="d-flex align-items-center flex-wrap border-bottom mb-2"
+            >
+              <button
+                aria-pressed={true}
+                className="btn btn-sm rounded-0 btn-secondary"
+                onClick={[Function]}
+                type="button"
+              >
+                Main
+              </button>
+              <button
+                className="btn btn-sm rounded-0 cte-tab-add-action"
+                onClick={[Function]}
+                type="button"
+              >
+                <span
+                  aria-hidden="true"
+                >
+                  ＋
+                </span>
+                <span
+                  className="ml-1"
+                >
+                  Add intermediate result
+                </span>
+              </button>
+            </div>
+            <div
+              className="grid-container"
+            >
+              <div
+                className="d-flex justify-content-end align-items-center mb-1 canvas-layout-toolbar"
+              >
+                <button
+                  aria-label="Compact"
+                  aria-pressed={false}
+                  className="btn btn-light btn-sm"
+                  onClick={[Function]}
+                  type="button"
+                >
+                  ⤢ 
+                  Compact
+                </button>
+                <button
+                  aria-label="Expanded"
+                  aria-pressed={true}
+                  className="ml-1 btn btn-secondary btn-sm"
+                  onClick={[Function]}
+                  type="button"
+                >
+                  ⤢ 
+                  Expanded
+                </button>
+                <button
+                  aria-label="Fit to View"
+                  className="ml-1 btn btn-light btn-sm"
+                  onClick={[Function]}
+                  type="button"
+                >
+                  ⛶ 
+                  Fit to View
+                </button>
+                <button
+                  aria-label="Hide Canvas"
+                  className="ml-1 btn btn-light btn-sm"
+                  onClick={[Function]}
+                  type="button"
+                >
+                  Hide Canvas
+                </button>
+              </div>
+              <div
+                aria-hidden={false}
+                className="canvas-flow-viewport"
+                style={
+                  Object {
+                    "borderWidth": "1px",
+                    "height": "550px",
+                  }
                 }
-              }
-            />
+              >
+                <div
+                  className="flow-cover"
+                >
+                  Select a table from the left to start building your query
+                </div>
+                <div
+                  className="react-flow react-flow-container light"
+                  data-testid="rf__wrapper"
+                  onDragOver={[Function]}
+                  onDrop={[Function]}
+                  onScroll={[Function]}
+                  style={
+                    Object {
+                      "height": "100%",
+                      "overflow": "hidden",
+                      "position": "relative",
+                      "width": "100%",
+                      "zIndex": 0,
+                    }
+                  }
+                >
+                  <div
+                    className="react-flow__renderer"
+                    style={
+                      Object {
+                        "height": "100%",
+                        "left": 0,
+                        "position": "absolute",
+                        "top": 0,
+                        "width": "100%",
+                      }
+                    }
+                  >
+                    <div
+                      className="react-flow__pane draggable"
+                      onClick={[Function]}
+                      onContextMenu={[Function]}
+                      onWheel={[Function]}
+                      style={
+                        Object {
+                          "height": "100%",
+                          "left": 0,
+                          "position": "absolute",
+                          "top": 0,
+                          "width": "100%",
+                        }
+                      }
+                    >
+                      <div
+                        className="react-flow__viewport xyflow__viewport react-flow__container"
+                        style={
+                          Object {
+                            "transform": "translate(0px,0px) scale(1)",
+                          }
+                        }
+                      >
+                        <div
+                          className="react-flow__edges"
+                        />
+                        <div
+                          className="react-flow__edgelabel-renderer"
+                        />
+                        <div
+                          className="react-flow__nodes"
+                          style={
+                            Object {
+                              "height": "100%",
+                              "left": 0,
+                              "position": "absolute",
+                              "top": 0,
+                              "width": "100%",
+                            }
+                          }
+                        />
+                        <div
+                          className="react-flow__viewport-portal"
+                        />
+                      </div>
+                    </div>
+                  </div>
+                  <div
+                    aria-label="React Flow controls"
+                    className="react-flow__panel react-flow__controls vertical bottom left"
+                    data-testid="rf__controls"
+                    style={
+                      Object {
+                        "pointerEvents": "all",
+                      }
+                    }
+                  >
+                    <button
+                      aria-label="zoom in"
+                      className="react-flow__controls-button react-flow__controls-zoomin"
+                      disabled={false}
+                      onClick={[Function]}
+                      title="zoom in"
+                      type="button"
+                    >
+                      <svg
+                        viewBox="0 0 32 32"
+                        xmlns="http://www.w3.org/2000/svg"
+                      >
+                        <path
+                          d="M32 18.133H18.133V32h-4.266V18.133H0v-4.266h13.867V0h4.266v13.867H32z"
+                        />
+                      </svg>
+                    </button>
+                    <button
+                      aria-label="zoom out"
+                      className="react-flow__controls-button react-flow__controls-zoomout"
+                      disabled={false}
+                      onClick={[Function]}
+                      title="zoom out"
+                      type="button"
+                    >
+                      <svg
+                        viewBox="0 0 32 5"
+                        xmlns="http://www.w3.org/2000/svg"
+                      >
+                        <path
+                          d="M0 0h32v4.2H0z"
+                        />
+                      </svg>
+                    </button>
+                    <button
+                      aria-label="fit view"
+                      className="react-flow__controls-button react-flow__controls-fitview"
+                      onClick={[Function]}
+                      title="fit view"
+                      type="button"
+                    >
+                      <svg
+                        viewBox="0 0 32 30"
+                        xmlns="http://www.w3.org/2000/svg"
+                      >
+                        <path
+                          d="M3.692 4.63c0-.53.4-.938.939-.938h5.215V0H4.708C2.13 0 0 2.054 0 4.63v5.216h3.692V4.631zM27.354 0h-5.2v3.692h5.17c.53 0 .984.4.984.939v5.215H32V4.631A4.624 4.624 0 0027.354 0zm.954 24.83c0 .532-.4.94-.939.94h-5.215v3.768h5.215c2.577 0 4.631-2.13 4.631-4.707v-5.139h-3.692v5.139zm-23.677.94c-.531 0-.939-.4-.939-.94v-5.138H0v5.139c0 2.577 2.13 4.707 4.708 4.707h5.138V25.77H4.631z"
+                        />
+                      </svg>
+                    </button>
+                    <button
+                      aria-label="toggle interactivity"
+                      className="react-flow__controls-button react-flow__controls-interactive"
+                      onClick={[Function]}
+                      title="toggle interactivity"
+                      type="button"
+                    >
+                      <svg
+                        viewBox="0 0 25 32"
+                        xmlns="http://www.w3.org/2000/svg"
+                      >
+                        <path
+                          d="M21.333 10.667H19.81V7.619C19.81 3.429 16.38 0 12.19 0c-4.114 1.828-1.37 2.133.305 2.438 1.676.305 4.42 2.59 4.42 5.181v3.048H3.047A3.056 3.056 0 000 13.714v15.238A3.056 3.056 0 003.048 32h18.285a3.056 3.056 0 003.048-3.048V13.714a3.056 3.056 0 00-3.048-3.047zM12.19 24.533a3.056 3.056 0 01-3.047-3.047 3.056 3.056 0 013.047-3.048 3.056 3.056 0 013.048 3.048 3.056 3.056 0 01-3.048 3.047z"
+                        />
+                      </svg>
+                    </button>
+                  </div>
+                  <svg
+                    className="react-flow__background"
+                    data-testid="rf__background"
+                    style={
+                      Object {
+                        "--xy-background-color-props": undefined,
+                        "--xy-background-pattern-color-props": "#f8f8f8",
+                        "height": "100%",
+                        "left": 0,
+                        "position": "absolute",
+                        "top": 0,
+                        "width": "100%",
+                      }
+                    }
+                  >
+                    <pattern
+                      height={16}
+                      id="pattern-1"
+                      patternTransform="translate(-9,-9)"
+                      patternUnits="userSpaceOnUse"
+                      width={16}
+                      x={0}
+                      y={0}
+                    >
+                      <circle
+                        className="react-flow__background-pattern dots"
+                        cx={0.5}
+                        cy={0.5}
+                        r={0.5}
+                      />
+                    </pattern>
+                    <rect
+                      fill="url(#pattern-1)"
+                      height="100%"
+                      width="100%"
+                      x="0"
+                      y="0"
+                    />
+                  </svg>
+                  <div
+                    className="react-flow__panel react-flow__minimap bottom right"
+                    data-testid="rf__minimap"
+                    style={
+                      Object {
+                        "--xy-minimap-background-color-props": undefined,
+                        "--xy-minimap-mask-background-color-props": undefined,
+                        "--xy-minimap-mask-stroke-color-props": undefined,
+                        "--xy-minimap-mask-stroke-width-props": undefined,
+                        "--xy-minimap-node-background-color-props": undefined,
+                        "--xy-minimap-node-stroke-color-props": undefined,
+                        "--xy-minimap-node-stroke-width-props": undefined,
+                        "pointerEvents": "all",
+                      }
+                    }
+                  >
+                    <svg
+                      aria-labelledby="react-flow__minimap-desc-1"
+                      className="react-flow__minimap-svg"
+                      height={150}
+                      role="img"
+                      viewBox="0 0 0 0"
+                      width={200}
+                    >
+                      <title
+                        id="react-flow__minimap-desc-1"
+                      >
+                        React Flow mini map
+                      </title>
+                      <path
+                        className="react-flow__minimap-mask"
+                        d="M0,0h0v0h0z
+        M0,0h0v0h0z"
+                        fillRule="evenodd"
+                        pointerEvents="none"
+                      />
+                    </svg>
+                  </div>
+                  <div
+                    className="react-flow__panel top left"
+                    style={
+                      Object {
+                        "border": "none",
+                        "boxShadow": "none",
+                        "margin": "4px",
+                        "pointerEvents": "all",
+                      }
+                    }
+                  >
+                    <div
+                      className="p-1 bg-light"
+                      style={
+                        Object {
+                          "fontSize": "14px",
+                          "lineHeight": "100%",
+                        }
+                      }
+                    >
+                      <small>
+                        Generated SQL is shown at the bottom of the page.
+                      </small>
+                    </div>
+                  </div>
+                  <div
+                    id="react-flow__node-desc-1"
+                    style={
+                      Object {
+                        "display": "none",
+                      }
+                    }
+                  >
+                    Press enter or space to select a node.
+                    You can then use the arrow keys to move the node around.
+                     Press delete to remove it and escape to cancel.
+                     
+                  </div>
+                  <div
+                    id="react-flow__edge-desc-1"
+                    style={
+                      Object {
+                        "display": "none",
+                      }
+                    }
+                  >
+                    Press enter or space to select an edge. You can then press delete to remove it or escape to cancel.
+                  </div>
+                  <div
+                    aria-atomic="true"
+                    aria-live="assertive"
+                    id="react-flow__aria-live-1"
+                    style={
+                      Object {
+                        "border": 0,
+                        "clip": "rect(0px, 0px, 0px, 0px)",
+                        "clipPath": "inset(100%)",
+                        "height": 1,
+                        "margin": -1,
+                        "overflow": "hidden",
+                        "padding": 0,
+                        "position": "absolute",
+                        "width": 1,
+                      }
+                    }
+                  >
+                    
+                  </div>
+                </div>
+              </div>
+            </div>
             QueryTabs
             <div
               className="my-2"
             >
-              QueryButton
+              <div
+                className="d-flex align-items-center flex-wrap"
+              >
+                QueryButton
+                <span
+                  className="d-inline-block"
+                  id="apply-to-canvas-button-wrapper"
+                  title="Parses the SQL code below and reconstructs the visual workspace. Replaces the current canvas state."
+                >
+                  <button
+                    aria-label="Apply SQL to Canvas"
+                    className="mr-2 btn btn-outline-primary btn-lg"
+                    disabled={false}
+                    onClick={[Function]}
+                    type="button"
+                  >
+                    <svg
+                      aria-hidden="true"
+                      className="svg-inline--fa fa-sync-alt fa-w-16 mr-2"
+                      data-icon="sync-alt"
+                      data-prefix="fas"
+                      focusable="false"
+                      role="img"
+                      style={Object {}}
+                      viewBox="0 0 512 512"
+                      xmlns="http://www.w3.org/2000/svg"
+                    >
+                      <path
+                        d="M370.72 133.28C339.458 104.008 298.888 87.962 255.848 88c-77.458.068-144.328 53.178-162.791 126.85-1.344 5.363-6.122 9.15-11.651 9.15H24.103c-7.498 0-13.194-6.807-11.807-14.176C33.933 94.924 134.813 8 256 8c66.448 0 126.791 26.136 171.315 68.685L463.03 40.97C478.149 25.851 504 36.559 504 57.941V192c0 13.255-10.745 24-24 24H345.941c-21.382 0-32.09-25.851-16.971-40.971l41.75-41.749zM32 296h134.059c21.382 0 32.09 25.851 16.971 40.971l-41.75 41.75c31.262 29.273 71.835 45.319 114.876 45.28 77.418-.07 144.315-53.144 162.787-126.849 1.344-5.363 6.122-9.15 11.651-9.15h57.304c7.498 0 13.194 6.807 11.807 14.176C478.067 417.076 377.187 504 256 504c-66.448 0-126.791-26.136-171.315-68.685L48.97 471.03C33.851 486.149 8 475.441 8 454.059V320c0-13.255 10.745-24 24-24z"
+                        fill="currentColor"
+                        style={Object {}}
+                      />
+                    </svg>
+                    Apply SQL to Canvas
+                  </button>
+                </span>
+                <button
+                  aria-label={null}
+                  className="mr-2 btn btn-primary"
+                  onClick={[Function]}
+                  type="button"
+                >
+                  View SQL Code
+                </button>
+              </div>
             </div>
             ResultTabs
           </div>

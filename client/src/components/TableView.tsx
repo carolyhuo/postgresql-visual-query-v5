@@ -165,7 +165,6 @@ const TableView: React.FC<TableViewProps> = ({ tableId }) => {
   const connectionDetails = useAppSelector((state) => ({
     database: state.host.database,
     user: state.host.user,
-    password: state.host.password,
   }));
 
   // Detect column types (number, string, etc.)

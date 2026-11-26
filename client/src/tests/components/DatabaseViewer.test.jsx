@@ -1,10 +1,40 @@
 import React from 'react';
-import { shallow } from 'enzyme';
+import * as renderer from 'react-test-renderer';
+import { withProviders } from '../utils/testRenderUtils';
 import { DatabaseViewer } from '../../components/DatabaseViewer';
+
+jest.mock('reactstrap', () => {
+  const reactstrap = jest.requireActual('reactstrap');
+
+  return {
+    ...reactstrap,
+    Tooltip: () => null,
+    UncontrolledTooltip: () => null,
+  };
+});
 
 describe('Component: DatabaseViewer', () => {
   let component;
   let props;
+
+  const renderDatabaseViewer = () =>
+    renderer
+      .create(
+        withProviders(<DatabaseViewer {...props} />, {
+          initialState: {
+            database: {
+              columns: props.columns,
+              tables: props.tables,
+              schemas: props.schemas,
+              selectedSchema: props.selectedSchema,
+              constraints: props.constraints,
+              searchExpr: props.searchExpr,
+            },
+            query: { tables: props.queryTable },
+          },
+        }),
+      )
+      .toJSON();
 
   beforeEach(() => {
     props = {
@@ -49,36 +79,36 @@ describe('Component: DatabaseViewer', () => {
   });
 
   test('DatabaseViewer renders with default props', () => {
-    component = shallow(<DatabaseViewer {...props} />);
+    component = renderDatabaseViewer();
 
     expect(component).toMatchSnapshot();
   });
 
   test('DatabaseViewer renders with simple searchExpr', () => {
     props.searchExpr = '_pg';
-    component = shallow(<DatabaseViewer {...props} />);
+    component = renderDatabaseViewer();
 
     expect(component).toMatchSnapshot();
 
     props.searchExpr = '_pg_foreign_data_wrappers ';
-    component = shallow(<DatabaseViewer {...props} />);
+    component = renderDatabaseViewer();
 
     expect(component).toMatchSnapshot();
   });
 
   test('DatabaseViewer renders with complex searchExpr', () => {
     props.searchExpr = '#BASE_TABLE';
-    component = shallow(<DatabaseViewer {...props} />);
+    component = renderDatabaseViewer();
 
     expect(component).toMatchSnapshot();
 
     props.searchExpr = '#BASE_TABLE _pg';
-    component = shallow(<DatabaseViewer {...props} />);
+    component = renderDatabaseViewer();
 
     expect(component).toMatchSnapshot();
 
     props.searchExpr = '#BASE_TABLE _pg_foreign_data_wrappers ';
-    component = shallow(<DatabaseViewer {...props} />);
+    component = renderDatabaseViewer();
 
     expect(component).toMatchSnapshot();
   });

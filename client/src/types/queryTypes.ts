@@ -4,6 +4,8 @@ export type QueryType = {
   ctes?: CTEType[];
   defaultValue: string;
   distinct: boolean;
+  explicitGrouping?: boolean;
+  withRecursive?: boolean;
   offset?: number;
   error: string | null;
   filterRows: number;
@@ -25,6 +27,8 @@ export type QueryType = {
   rows: number;
   selectStateBackup?: QueryType | null;
   sets: SetType[];
+  setResult?: { orderBy: string[]; limit: number | null; offset: number; withTies?: boolean };
+  parenthesizedSetOperand?: boolean;
   sql: string;
   subqueryId: number;
   subquerySql: string;
@@ -58,6 +62,7 @@ export type SetType = {
   subquerySql: string;
   type: string;
   query?: QueryType;
+  groupedOperand?: boolean;
 };
 
 export interface UsingCondition {
@@ -90,12 +95,16 @@ export type JoinType = {
   main_table: any;
   conditions: JoinConditionType[];
   usingColumns?: string[];
+  natural?: boolean;
+  additionalOn?: string;
 };
 
 export type QueryTableType = {
   id: number;
   position?: { x: number; y: number };
   table_alias: string;
+  table_alias_columns?: string[];
+  derivedQuery?: QueryType;
   table_name: string;
   table_schema: string;
   table_type: string;
@@ -106,6 +115,7 @@ export type QueryTableType = {
 
 export type JoinConditionType = {
   id: number;
+  operator?: string;
   main_column: string;
   main_table: QueryTableType;
   secondary_column: string;
@@ -118,6 +128,8 @@ export type QueryColumnType = {
   column_name_original: string;
   selectLiteral?: string;
   unqualifiedProjection?: boolean;
+  fullPredicate?: boolean;
+  importedExpression?: boolean;
   column_alias: string;
   column_filter: string;
   column_filter_operand: string;
@@ -129,9 +141,13 @@ export type QueryColumnType = {
   column_values: {
     id: number;
     value: string;
+    importedSql?: string;
   }[];
   column_value: string;
   column_aggregate: string;
+  column_aggregate_arguments?: string;
+  column_aggregate_distinct?: boolean;
+  aggregate_filter?: string;
   column_single_line_function: string;
   column_distinct_on: boolean;
   column_sort_order: string;
@@ -164,6 +180,7 @@ export type QueryColumnType = {
   returningOnly: boolean;
   value_enabled: boolean;
   is_window_function?: boolean;
+  preserveWindowOutputName?: boolean;
   window_function_name?: string; // e.g. 'RANK', 'DENSE_RANK', 'ROW_NUMBER' or 'SUM'
   window_function_arguments?: string;
   window_partition_by?: string; // e.g. 'region' or name of the column
@@ -174,5 +191,10 @@ export type QueryColumnType = {
 export interface CTEType {
   id: string; // unique ID, e.g. 'cte_1'
   name: string; // user-defined name, e.g. 'big_cities'
+  columnAliases?: string[];
+  recursive?: boolean;
+  search?: { order: 'DEPTH' | 'BREADTH'; columns: string[]; output: string };
+  cycle?: { columns: string[]; mark: string; path: string; markValues?: { cycle: string; normal: string } };
+  materialization?: 'MATERIALIZED' | 'NOT MATERIALIZED';
   query: QueryType; // CTE's own complete query (tables, columns, etc.)
 }

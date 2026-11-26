@@ -1,9 +1,10 @@
 import React from 'react';
 import { Button } from 'reactstrap';
-import { executeCtePreview, query, updateValidity } from '../actions/queryActions';
+import { query, updateValidity } from '../actions/queryActions';
 import { translations } from '../utils/translations';
 import { validateSql } from '../utils/validateQuery';
 import { useAppDispatch, useAppSelector } from '../hooks';
+import { getConnectionCredentials } from '../utils/credentials';
 
 export const QueryButton: React.FC = () => {
   const dispatch = useAppDispatch();
@@ -11,22 +12,13 @@ export const QueryButton: React.FC = () => {
   const sql = queryState.sql;
   const language = useAppSelector((state) => state.settings.language);
   const querying = queryState.querying;
-  const activeCte = queryState.ctes?.find(
-    (cte) => cte.id === queryState.activeTab || cte.name === queryState.activeTab,
-  );
-  const isCtePreview = queryState.activeTab !== undefined && queryState.activeTab !== 'main' && !!activeCte;
+  const isCteTab = Boolean(queryState.activeTab && queryState.activeTab !== 'main');
   const hostDetails = useAppSelector((state) => ({
     database: state.host.database,
     user: state.host.user,
-    password: state.host.password,
   }));
 
   const handleOnClick = () => {
-    if (isCtePreview) {
-      dispatch(executeCtePreview());
-      return;
-    }
-
     const isValid = validateSql(sql);
 
     dispatch(updateValidity(isValid));
@@ -35,11 +27,16 @@ export const QueryButton: React.FC = () => {
       dispatch(
         query({
           ...hostDetails,
+          password: getConnectionCredentials().password,
           sql,
         }),
       );
     }
   };
+
+  if (isCteTab) {
+    return null;
+  }
 
   return (
     <Button type="button" size="lg" color="primary" className="mr-2" onClick={handleOnClick} disabled={querying}>
@@ -49,9 +46,7 @@ export const QueryButton: React.FC = () => {
           <span className="spinner-border spinner-border-sm" role="status" aria-hidden="true" />
         </div>
       ) : (
-        isCtePreview
-          ? translations[language.code].queryBuilder.executeCtePreview
-          : translations[language.code].queryBuilder.queryB
+        translations[language.code].queryBuilder.queryB
       )}
     </Button>
   );

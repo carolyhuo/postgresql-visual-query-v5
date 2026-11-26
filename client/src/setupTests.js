@@ -1,16 +1,27 @@
 /* eslint @typescript-eslint/no-var-requires: off */
-const { TextDecoder, TextEncoder } = require('util');
+const { TextDecoder, TextEncoder } = require('node:util');
 const { ReadableStream, TransformStream, WritableStream } = require('stream/web');
 
-global.TextEncoder = TextEncoder;
-global.TextDecoder = TextDecoder;
-global.ReadableStream = ReadableStream;
-global.TransformStream = TransformStream;
-global.WritableStream = WritableStream;
+Object.assign(globalThis, {
+  TextEncoder,
+  TextDecoder,
+  ReadableStream,
+  TransformStream,
+  WritableStream,
+});
 
-const { configure } = require('enzyme');
-const AdapterModule = require('@wojtekmaj/enzyme-adapter-react-17');
+const Enzyme = require('enzyme');
+const Adapter = require('@wojtekmaj/enzyme-adapter-react-17');
 
-const Adapter = AdapterModule.default || AdapterModule;
+Enzyme.configure({ adapter: new Adapter() });
 
-configure({ adapter: new Adapter() });
+jest.mock('reactstrap', () => {
+  const reactstrap = jest.requireActual('reactstrap');
+
+  return {
+    ...reactstrap,
+    Popover: () => null,
+    Tooltip: () => null,
+    UncontrolledTooltip: () => null,
+  };
+});

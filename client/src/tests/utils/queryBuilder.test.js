@@ -9,8 +9,6 @@ import {
 } from './testData';
 
 const createQueryFixture = (fixture) => ({
-  activeTab: 'main',
-  ctes: [],
   defaultValue: 'DEFAULT',
   distinct: false,
   error: null,
@@ -22,7 +20,6 @@ const createQueryFixture = (fixture) => ({
   lastTableId: fixture.tables.length,
   limit: false,
   limitValue: 50,
-  mainQueryBackup: null,
   querying: false,
   queryName: 'Main',
   queryType: 'SELECT',
@@ -31,15 +28,18 @@ const createQueryFixture = (fixture) => ({
   returning: false,
   rows: 1,
   selectStateBackup: null,
-  sets: [],
   sql: '',
   subqueryId: 0,
   subquerySql: '',
   tables: _.cloneDeep(fixture.tables),
-  using: [],
   where: [],
   withTies: false,
   ..._.omit(_.cloneDeep(fixture), 'columns'),
+  activeTab: fixture.activeTab ?? 'main',
+  ctes: fixture.ctes ?? [],
+  mainQueryBackup: fixture.mainQueryBackup ?? null,
+  sets: fixture.sets ?? [],
+  using: fixture.using ?? [],
   columns: fixture.columns.map((column) =>
     createEmptyColumn({
       ...column,
@@ -96,6 +96,63 @@ const createValidQueryData = () => {
 };
 
 describe('query builder', () => {
+  test('fills QueryType defaults on query fixtures', () => {
+    const data = createQueryFixture({
+      activeTab: undefined,
+      ctes: undefined,
+      mainQueryBackup: undefined,
+      sets: undefined,
+      using: undefined,
+      columns: [],
+      tables: [],
+    });
+
+    expect(data).toMatchObject({
+      activeTab: 'main',
+      ctes: [],
+      mainQueryBackup: null,
+      sets: [],
+      using: [],
+    });
+  });
+
+  test('emits INSERT DEFAULT and NULL values as unquoted SQL keywords', () => {
+    const data = createQueryFixture({
+      queryType: 'INSERT',
+      rows: 2,
+      tables: [
+        {
+          table_name: 'example',
+          table_schema: 'public',
+          table_alias: '',
+          table_type: 'BASE TABLE',
+          id: 1,
+          columns: [],
+        },
+      ],
+      columns: [
+        {
+          column_name: 'default_value',
+          column_values: [{ id: 0, value: 'dEfAuLt' }, { id: 1, value: 'DEFAULT' }],
+        },
+        {
+          column_name: 'null_value',
+          column_values: [{ id: 0, value: 'nUlL' }, { id: 1, value: 'NULL' }],
+        },
+        {
+          column_name: 'text_value',
+          column_values: [{ id: 0, value: 'DEFAULT value' }, { id: 1, value: 'NULL value' }],
+        },
+      ],
+    });
+
+    const sql = queryBuilderApi.buildInsertQuery(data);
+
+    expect(sql).toContain("(DEFAULT, NULL, 'DEFAULT value'), (DEFAULT, NULL, 'NULL value')");
+    expect(sql).not.toContain("'dEfAuLt'");
+    expect(sql).not.toContain("'nUlL'");
+  });
+
   test('add columns', () => {
     const data = _.cloneDeep(testData1);
     const query = queryBuilder.buildQuery(data);

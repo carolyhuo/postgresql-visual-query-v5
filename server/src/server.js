@@ -13,7 +13,7 @@ if (!dotenv.config()) {
   throw new Error("⚠️  Couldn't find .env file  ⚠️");
 }
 
-app.use(cors("*"));
+app.use(cors({ origin: process.env.CLIENT_URL || 'http://localhost:3000' }));
 app.use(bodyParser.json());
 app.use(helmet());
 

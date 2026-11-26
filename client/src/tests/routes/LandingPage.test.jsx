@@ -1,12 +1,12 @@
 import React from 'react';
-import { shallow } from 'enzyme';
+import { mountWithProviders } from '../utils/testRenderUtils';
 import LandingPage from '../../routes/LandingPage';
 
 describe('Route: LandingPage', () => {
   let component;
 
   test('LandingPage renders', () => {
-    component = shallow(<LandingPage />);
+    component = mountWithProviders(<LandingPage />);
 
     expect(component).toMatchSnapshot();
   });

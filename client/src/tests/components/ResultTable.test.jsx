@@ -1,6 +1,6 @@
 import React from 'react';
-import { shallow } from 'enzyme';
-import { ResultTable } from '../../components/ResultTable';
+import { mountWithProviders } from '../utils/testRenderUtils';
+import ResultTable from '../../components/ResultTable';
 
 describe('Component: ResultTable', () => {
   let component;
@@ -34,7 +34,7 @@ describe('Component: ResultTable', () => {
   });
 
   test('ResultTable renders with default props', () => {
-    component = shallow(<ResultTable {...props} />);
+    component = mountWithProviders(<ResultTable />, { initialState: { query: { result: props.result } } });
 
     expect(component).toMatchSnapshot();
   });

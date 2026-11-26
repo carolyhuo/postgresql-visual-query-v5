@@ -4,17 +4,48 @@ import promise from 'redux-promise-middleware';
 import moxios from 'moxios';
 import * as actions from '../../actions/queryActions';
 import axiosClient from '../../utils/axiosClient';
+import rootReducer from '../../reducers';
 
 const middlewares = [thunk, promise];
 const mockStore = configureMockStore(middlewares);
+const initialRootState = rootReducer(undefined, { type: '@@test/INIT' });
 const INITIAL_STATE = {
-  columns: [],
-  tables: [],
-  distinct: false,
-  sql: '',
-  result: null,
-  joins: [],
-  error: null,
+  ...initialRootState,
+  query: {
+    ...initialRootState.query,
+    columns: [
+      {
+        is_window_function: true,
+        window_function_arguments: '',
+        window_function_name: 'ROW_NUMBER',
+        window_frame: '',
+        window_order_by: '',
+        window_partition_by: '',
+      },
+    ],
+  },
+};
+const generateSqlAction = {
+  type: actions.GENERATE_SQL,
+  payload: {
+    queries: [
+      expect.objectContaining({
+        activeTab: 'main',
+        ctes: [],
+        mainQueryBackup: null,
+        columns: [
+          expect.objectContaining({
+            is_window_function: true,
+            window_function_arguments: '',
+            window_function_name: 'ROW_NUMBER',
+            window_frame: '',
+            window_order_by: '',
+            window_partition_by: '',
+          }),
+        ],
+      }),
+    ],
+  },
 };
 
 describe('query actions', () => {
@@ -45,7 +76,7 @@ describe('query actions', () => {
         payload: {},
       },
       {
-        type: actions.GENERATE_SQL,
+        ...generateSqlAction,
       },
     ];
 
@@ -60,9 +91,7 @@ describe('query actions', () => {
       {
         type: actions.SWITCH_DISTINCT,
       },
-      {
-        type: actions.GENERATE_SQL,
-      },
+      generateSqlAction,
     ];
 
     store.dispatch(actions.switchDistinct());
@@ -77,9 +106,7 @@ describe('query actions', () => {
         type: actions.ADD_TABLE,
         payload: {},
       },
-      {
-        type: actions.GENERATE_SQL,
-      },
+      generateSqlAction,
     ];
 
     store.dispatch(actions.addTable({}));
@@ -94,9 +121,7 @@ describe('query actions', () => {
         type: actions.REMOVE_TABLE,
         payload: {},
       },
-      {
-        type: actions.GENERATE_SQL,
-      },
+      generateSqlAction,
     ];
 
     store.dispatch(actions.removeTable({}));
@@ -111,9 +136,7 @@ describe('query actions', () => {
         type: actions.UPDATE_COLUMN,
         payload: {},
       },
-      {
-        type: actions.GENERATE_SQL,
-      },
+      generateSqlAction,
     ];
 
     store.dispatch(actions.updateColumn({}));
@@ -128,9 +151,7 @@ describe('query actions', () => {
         type: actions.UPDATE_COLUMNS_ORDER,
         payload: [],
       },
-      {
-        type: actions.GENERATE_SQL,
-      },
+      generateSqlAction,
     ];
 
     store.dispatch(actions.updateColumnsOrder([]));
@@ -145,9 +166,7 @@ describe('query actions', () => {
         type: actions.UPDATE_TABLE,
         payload: {},
       },
-      {
-        type: actions.GENERATE_SQL,
-      },
+      generateSqlAction,
     ];
 
     store.dispatch(actions.updateTable({}));
@@ -162,9 +181,7 @@ describe('query actions', () => {
         type: actions.UPDATE_JOINS_ORDER,
         payload: [],
       },
-      {
-        type: actions.GENERATE_SQL,
-      },
+      generateSqlAction,
     ];
 
     store.dispatch(actions.updateJoinsOrder([]));
@@ -176,11 +193,13 @@ describe('query actions', () => {
   test('should create an action to add join', () => {
     const action = {
       type: actions.ADD_JOIN,
+      payload: { join: {}, isDragAndDrop: false },
     };
 
     store.dispatch(actions.addJoin({}));
 
     expect(store.getActions()).toContainEqual(action);
+    expect(store.getActions()).toContainEqual(generateSqlAction);
   });
 
   test('should create an action to update join', () => {
@@ -189,9 +208,7 @@ describe('query actions', () => {
         type: actions.UPDATE_JOIN,
         payload: {},
       },
-      {
-        type: actions.GENERATE_SQL,
-      },
+      generateSqlAction,
     ];
 
     store.dispatch(actions.updateJoin({}));
@@ -206,9 +223,7 @@ describe('query actions', () => {
         type: actions.REMOVE_JOIN,
         payload: {},
       },
-      {
-        type: actions.GENERATE_SQL,
-      },
+      generateSqlAction,
     ];
 
     store.dispatch(actions.removeJoin({}));
@@ -223,9 +238,7 @@ describe('query actions', () => {
         type: actions.REMOVE_COLUMN,
         payload: {},
       },
-      {
-        type: actions.GENERATE_SQL,
-      },
+      generateSqlAction,
     ];
 
     store.dispatch(actions.removeColumn({}));
@@ -250,11 +263,13 @@ describe('query actions', () => {
   test('should create an action to add join', () => {
     const action = {
       type: actions.ADD_JOIN,
+      payload: { join: {}, isDragAndDrop: false },
     };
 
     store.dispatch(actions.addJoin({}));
 
     expect(store.getActions()).toContainEqual(action);
+    expect(store.getActions()).toContainEqual(generateSqlAction);
   });
 
   test('should create an action update column operand', () => {
@@ -263,9 +278,7 @@ describe('query actions', () => {
         type: actions.UPDATE_COLUMN_OPERAND,
         payload: { operand: {}, id: {} },
       },
-      {
-        type: actions.GENERATE_SQL,
-      },
+      generateSqlAction,
     ];
 
     store.dispatch(actions.updateColumnOperand({}, {}));
@@ -277,7 +290,7 @@ describe('query actions', () => {
   test('should create an action to update sql', () => {
     const action = {
       type: actions.UPDATE_SQL,
-      payload: { sqlString: {} },
+      payload: {},
     };
 
     store.dispatch(actions.updateSql({}));
@@ -301,9 +314,7 @@ describe('query actions', () => {
       {
         type: actions.SWITCH_LIMIT,
       },
-      {
-        type: actions.GENERATE_SQL,
-      },
+      generateSqlAction,
     ];
 
     store.dispatch(actions.switchLimit({}));
@@ -316,11 +327,9 @@ describe('query actions', () => {
     const actionList = [
       {
         type: actions.SET_LIMIT_VALUE,
-        payload: { limitValue: {} },
+        payload: {},
       },
-      {
-        type: actions.GENERATE_SQL,
-      },
+      generateSqlAction,
     ];
 
     store.dispatch(actions.setLimitValue({}));
@@ -356,9 +365,7 @@ describe('query actions', () => {
         type: actions.UPDATE_SET,
         payload: {},
       },
-      {
-        type: actions.GENERATE_SQL,
-      },
+      generateSqlAction,
     ];
 
     store.dispatch(actions.updateSet({}));
@@ -373,9 +380,7 @@ describe('query actions', () => {
         type: actions.REMOVE_SET,
         payload: {},
       },
-      {
-        type: actions.GENERATE_SQL,
-      },
+      generateSqlAction,
     ];
 
     store.dispatch(actions.removeSet({}));
@@ -390,9 +395,7 @@ describe('query actions', () => {
         type: actions.UPDATE_SETS_ORDER,
         payload: {},
       },
-      {
-        type: actions.GENERATE_SQL,
-      },
+      generateSqlAction,
     ];
 
     store.dispatch(actions.updateSetsOrder({}));

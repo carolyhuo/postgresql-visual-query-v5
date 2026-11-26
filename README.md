@@ -23,6 +23,7 @@ and run the client and server locally.
 
 ### Common Table Expressions (CTEs)
 
+* Supported for `SELECT` queries only; set operations are disabled when CTEs are used
 * Create and edit multiple CTEs in tabs alongside the main query
 * Keep each CTE's tables, columns, joins, and other query settings isolated from the main query and other CTEs
 * Generate `WITH` clauses from the saved CTE workspaces, including nested CTEs
@@ -66,7 +67,7 @@ and run the client and server locally.
 * Add expressions
 * Add alias to column
 * Add aggregate function to column
-* Add window functions (ROW_NUMBER, RANK, LAG, SUM, etc.) with PARTITION BY and ORDER BY
+* Add window functions (ROW_NUMBER, RANK, LAG, SUM, etc.) with PARTITION BY and ORDER BY (`SELECT` queries only)
 * Add filter condition to column
 * DISTINCT ON
 * ORDER BY ASC/DESC

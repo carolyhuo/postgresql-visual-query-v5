@@ -1,10 +1,11 @@
 import axiosClient from '../utils/axiosClient';
-import { JoinType } from '../types/queryTypes';
+import { JoinType, QueryType } from '../types/queryTypes';
 import { Dispatch } from 'redux';
 import { ThunkAction, ThunkDispatch } from 'redux-thunk';
 import { createCteTable } from '../utils/cteTableUtils';
 import { buildCtePreviewSql } from '../utils/queryBuilder';
 import { validateSql } from '../utils/validateQuery';
+import { getConnectionCredentials } from '../utils/credentials';
 import {
   AddColumnAction,
   AddTableAction,
@@ -19,6 +20,7 @@ import {
   ResetQueryAction,
   SetActiveQueryAction,
   SetActiveTabAction,
+  UpdateActiveCteFromCanvasAction,
   SetLimitValueAction,
   UpdateColumnAction,
   UpdateColumnFilterAction,
@@ -83,6 +85,7 @@ export const UPDATE_COLUMN_FILTER = 'UPDATE_COLUMN_FILTER';
 export const ADD_CTE = 'ADD_CTE';
 export const REMOVE_CTE = 'REMOVE_CTE';
 export const SET_ACTIVE_TAB = 'SET_ACTIVE_TAB';
+export const UPDATE_ACTIVE_CTE_FROM_CANVAS = 'UPDATE_ACTIVE_CTE_FROM_CANVAS';
 
 type RootState = any; // Ideally replace 'any' with your actual root state type
 
@@ -226,7 +229,7 @@ export const query = (state: any) => async (dispatch: Dispatch<QueryActions>) =>
       user: state.user,
       password: state.password,
       sql: state.sql,
-      maxRows: state.maxRows ?? 10000, // Server should respect this parameter to limit large result sets
+      maxRows: state.maxRows ?? 1000,
     });
 
     dispatch({
@@ -264,7 +267,7 @@ export const executeCtePreview =
       query({
         database: state.host.database,
         user: state.host.user,
-        password: state.host.password,
+        password: getConnectionCredentials().password,
         sql,
         maxRows: 50,
         isCtePreview: true,
@@ -333,6 +336,14 @@ export const updateSql = (sql: UpdateSqlAction['payload']) => ({ type: UPDATE_SQ
 
 export const setActiveQuery = (data: SetActiveQueryAction['payload']) => ({ type: SET_ACTIVE_QUERY, payload: data });
 export const setActiveTab = (tabId: string): SetActiveTabAction => ({ type: SET_ACTIVE_TAB, payload: tabId });
+export const updateActiveCteFromCanvas = (
+  data: UpdateActiveCteFromCanvasAction['payload'],
+  queries: QueryType[] = [],
+): UpdateActiveCteFromCanvasAction => ({
+  type: UPDATE_ACTIVE_CTE_FROM_CANVAS,
+  payload: data,
+  queries,
+});
 
 export const addCte = (name: string) => (dispatch: ThunkDispatch<RootState, unknown, QueryActions>) => {
   const id = `cte-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;

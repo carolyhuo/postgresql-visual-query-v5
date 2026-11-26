@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
-import { Alert, Button, Col, Container, Row, UncontrolledTooltip } from 'reactstrap';
+import { Alert, Button, Col, Container, Row } from 'reactstrap';
 import { FontAwesomeIcon } from '@fortawesome/react-fontawesome';
 import { faSyncAlt } from '@fortawesome/free-solid-svg-icons';
 import { Scrollbars } from 'react-custom-scrollbars-2';
@@ -27,6 +27,7 @@ import {
   executeCtePreview,
   setActiveQuery,
   setActiveTab,
+  updateActiveCteFromCanvas,
   UPDATE_TABLE_POSITIONS,
   updateJoin,
 } from '../actions/queryActions';
@@ -66,7 +67,7 @@ import TableNode from '../components/TableNode';
 // @ts-ignore - component will be created later
 import JoinEdge from '../components/JoinEdge';
 import { logout } from '../actions/hostActions';
-import { createCteTable, CTE_DRAG_DATA_TYPE } from '../utils/cteTableUtils';
+import { createCteTable, CTE_DRAG_DATA_TYPE, visibleCtes } from '../utils/cteTableUtils';
 import { prepareCanvasImport } from '../utils/prepareCanvasImport';
 
 export const SideBar: React.FC = () => {
@@ -281,10 +282,18 @@ export const QueryBuilder: React.FC<QueryBuilderProps> = ({
 
   const handleApplySqlToCanvas = () => {
     try {
-      const sourceQuery =
-        query.activeTab && query.activeTab !== 'main' && query.mainQueryBackup ? query.mainQueryBackup : query;
+      const activeTab = query.activeTab || 'main';
+      const activeCte =
+        activeTab === 'main'
+          ? undefined
+          : query.ctes?.find((cte) => cte.id === activeTab || cte.name === activeTab);
+      if (activeTab !== 'main' && !activeCte) {
+        throw new Error(`Unable to find active CTE "${activeTab}".`);
+      }
       const cleanSlateQuery = {
-        ...sourceQuery,
+        ...query,
+        id: activeCte?.query?.id ?? query.id,
+        queryName: activeCte?.name ?? query.queryName,
         activeTab: 'main',
         tables: [],
         columns: [],
@@ -300,8 +309,13 @@ export const QueryBuilder: React.FC<QueryBuilderProps> = ({
         tables: databaseMetadata.tables,
         columns: databaseMetadata.columns,
         constraints: databaseMetadata.constraints,
-      }, queries || []);
-      dispatch(setActiveQuery(mappedQuery));
+      }, queries || [], activeCte ? visibleCtes(query, false) : []);
+      if (activeCte) {
+        if (mappedQuery.queryType !== 'SELECT') throw new Error('CTE workspaces only accept SELECT statements.');
+        dispatch(updateActiveCteFromCanvas(mappedQuery, queries || []));
+      } else {
+        dispatch(setActiveQuery(mappedQuery));
+      }
       setApplySqlFeedback({
         type: 'success',
         message: translations[language.code].queryBuilder.applyToCanvasSuccess,
@@ -831,9 +845,15 @@ export const QueryBuilder: React.FC<QueryBuilderProps> = ({
       {queryType === 'SELECT' && <QueryCteTabs />}
       {queryType === 'SELECT' && activeCte && (
         <div className="d-flex align-items-center justify-content-between flex-wrap border rounded px-3 py-2 mb-2 bg-light">
-          <strong>
-            {translations[language.code].queryBuilder.cteWorkspaceHeader} {activeCte.name}
-          </strong>
+          <div>
+            <strong>{translations[language.code].queryBuilder.cteWorkspaceHeader} {activeCte.name}</strong>
+            {activeCte.materialization && <div className="small">{activeCte.materialization}</div>}
+            {Boolean(activeCte.columnAliases?.length) && (
+              <div className="small">
+                {translations[language.code].queryBuilder.cteOutputAliases} · {activeCte.columnAliases?.join(', ')}
+              </div>
+            )}
+          </div>
           <div className="d-flex flex-wrap">
             <Button
               type="button"
@@ -1032,7 +1052,7 @@ export const QueryBuilder: React.FC<QueryBuilderProps> = ({
           )}
         </div>
       </ReactFlowProvider>
-      <QueryTabs />
+      <QueryTabs key={queryType} />
       <div className="my-2">
         <div className="d-flex align-items-center flex-wrap">
           <QueryButton />
@@ -1047,19 +1067,12 @@ export const QueryBuilder: React.FC<QueryBuilderProps> = ({
               color="primary"
               outline
               className="mr-2"
-              disabled={queryType !== 'SELECT'}
               aria-label={translations[language.code].queryBuilder.applySqlToCanvas}
-              style={queryType !== 'SELECT' ? { opacity: 0.5, cursor: 'not-allowed' } : undefined}
               onClick={handleApplySqlToCanvas}
             >
               <FontAwesomeIcon icon={faSyncAlt} className="mr-2" />
               {translations[language.code].queryBuilder.applySqlToCanvas}
             </Button>
-            {queryType !== 'SELECT' && (
-              <UncontrolledTooltip placement="top" target="apply-to-canvas-button-wrapper">
-                {translations[language.code].queryBuilder.applyToCanvasDisabled}
-              </UncontrolledTooltip>
-            )}
           </span>
 
           {tables.length ? (

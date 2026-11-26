@@ -1,16 +1,27 @@
 import React from 'react';
-import { shallow } from 'enzyme';
 import { CustomInput } from 'reactstrap';
 import Select from 'react-select';
-import configureMockStore from 'redux-mock-store';
-import thunk from 'redux-thunk';
-import { Draggable } from 'react-beautiful-dnd';
+import { createTestStore, mountWithProviders } from '../utils/testRenderUtils';
 import { Join } from '../../components/Join';
+
+jest.mock('reactstrap', () => {
+  const reactstrap = jest.requireActual('reactstrap');
+
+  return {
+    ...reactstrap,
+    Tooltip: () => null,
+    UncontrolledTooltip: () => null,
+  };
+});
+
+jest.mock('react-beautiful-dnd', () => ({
+  Draggable: ({ children }) => children({ draggableProps: {}, dragHandleProps: {}, innerRef: jest.fn() }),
+}));
 
 describe('Component: Join', () => {
   let component;
   let props;
-  let mockStore;
+  let store;
 
   beforeEach(() => {
     props = {
@@ -168,77 +179,69 @@ describe('Component: Join', () => {
       language: { code: 'eng' },
       key: 'join-1',
       id: 'join-1',
+      queryId: 1,
       index: 1,
       updateJoin: jest.fn(),
       updateJoinNewTable: jest.fn(),
       removeJoin: jest.fn(),
     };
 
-    mockStore = configureMockStore([thunk]);
+    store = createTestStore({
+      database: {
+        tables: props.databaseTables,
+        columns: [],
+        selectedSchema: 'public',
+        constraints: [],
+      },
+      query: { tables: props.tables },
+    });
   });
 
   test('Join render with default props', () => {
-    component = shallow(<Join {...props} />);
+    component = mountWithProviders(<Join {...props} />, { store });
 
     expect(component).toMatchSnapshot();
   });
 
   test('Join handleTypeChange calls updateJoin once', () => {
-    component = shallow(<Join {...props} store={mockStore()} />);
+    component = mountWithProviders(<Join {...props} />, { store });
 
-    const componentBody = shallow(
-      component.find(Draggable).prop('children')({}),
-    );
-
-    componentBody
-      .find(CustomInput)
-      .first()
-      .simulate('change', {
+    component.find(CustomInput).first().simulate('change', {
         target: { value: 'inner' },
         preventDefault: jest.fn(),
       });
 
-    expect(props.updateJoin).toBeCalled();
+    expect(store.getActions()[0].type).toBe('UPDATE_JOIN');
   });
 
   test('Join handleTableChange calls updateJoin once', () => {
-    component = shallow(<Join {...props} store={mockStore()} />);
+    component = mountWithProviders(<Join {...props} />, { store });
 
-    const componentBody = shallow(
-      component.find(Draggable).prop('children')({}),
+    component.find(Select).first().props().onChange(
+      {
+        value: JSON.stringify({
+          id: 1,
+          table_schema: 'public',
+          table_name: 'amet',
+          table_alias: '',
+          table_type: 'BASE TABLE',
+          columns: [],
+          selectIndex: 0,
+        }),
+        label: 'amet',
+      },
+      {},
     );
 
-    const target = {
-      value: JSON.stringify({
-        table_schema: '',
-        table_name: '',
-        table_alias: '',
-      }),
-    };
-
-    componentBody
-      .find(Select)
-      .at(1)
-      .simulate('change', {
-        target,
-        preventDefault: jest.fn(),
-      });
-
-    expect(props.updateJoin).toBeCalled();
+    expect(store.getActions()[0].type).toBe('UPDATE_JOIN');
   });
 
   test('Join handleAddCondition calls updateJoin once', () => {
-    component = shallow(<Join {...props} store={mockStore()} />);
+    props.join.main_table.table_name = 'amet';
+    component = mountWithProviders(<Join {...props} />, { store });
 
-    const componentBody = shallow(
-      component.find(Draggable).prop('children')({}),
-    );
+    component.find('button#addCondition').simulate('click');
 
-    componentBody
-      .find('Button')
-      .first()
-      .simulate('click');
-
-    expect(props.updateJoin).toBeCalled();
+    expect(store.getActions()[0].type).toBe('UPDATE_JOIN');
   });
 });

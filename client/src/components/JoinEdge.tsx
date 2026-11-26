@@ -53,12 +53,19 @@ function JoinEdge({
 
   // Extract join data from the edge
   const typedData = data as JoinEdgeData | undefined;
-  const join = typedData?.join || { type: 'inner', id: 0, color: '#000000', main_table: {}, conditions: [] };
+  const join: JoinType = typedData?.join || { type: 'inner', id: 0, color: '#000000', main_table: {}, conditions: [] };
   const mainTable = typedData?.mainTable || 'Table';
   const secondaryTable = typedData?.secondaryTable || 'Table';
   const sourceColumn = typedData?.sourceColumn || 'column';
   const targetColumn = typedData?.targetColumn || 'column';
   const joinType = join.type || currentJoinType;
+  const operator = typedData?.condition.operator || '=';
+  const changeOperator = (value: string) => {
+    dispatch(updateJoin({
+      ...join, conditions: join.conditions.map((condition) =>
+        condition.id === typedData?.condition.id ? { ...condition, operator: value } : condition),
+    }));
+  };
   const joinText = translations[language.code].queryBuilder;
   const joinTypeLabel =
     joinType === 'left'
@@ -202,22 +209,45 @@ function JoinEdge({
         >
           {isHovered && !isDropdownOpen && (
             <div className="join-explanation">
-              <strong>{joinTypeLabel}</strong>
+              <strong>{join.natural ? 'NATURAL ' : ''}{joinTypeLabel}</strong>
               <div>
-                {mainTable}.{sourceColumn} = {secondaryTable}.{targetColumn}
+                {mainTable}.{sourceColumn} {operator} {secondaryTable}.{targetColumn}
               </div>
+              {join.additionalOn && <div>AND {join.additionalOn}</div>}
               <div>{joinExplanation}</div>
             </div>
           )}
           {isDropdownOpen && (
             <div className="dropdown-menu show" style={{ position: 'absolute', zIndex: 10001 }}>
               <div className="join-explanation dropdown-item-text">
-                <strong>{joinTypeLabel}</strong>
+                <strong>{join.natural ? 'NATURAL ' : ''}{joinTypeLabel}</strong>
                 <div>
-                  {mainTable}.{sourceColumn} = {secondaryTable}.{targetColumn}
+                  {mainTable}.{sourceColumn} {operator} {secondaryTable}.{targetColumn}
                 </div>
                 <div>{joinExplanation}</div>
               </div>
+              {!join.usingColumns && joinType !== 'cross' && (
+                <div className="dropdown-item-text nodrag">
+                  <label className="d-block mb-1" htmlFor={id + '-comparison'}>
+                    {joinText.joinComparison}
+                    <select id={id + '-comparison'} className="form-control form-control-sm" value={operator}
+                      onChange={(event) => changeOperator(event.target.value)}>
+                      {['=', '<>', '!=', '<', '<=', '>', '>='].map((value) => <option key={value}>{value}</option>)}
+                    </select>
+                  </label>
+                  {join.additionalOn !== undefined && (
+                    <label className="d-block mb-0" htmlFor={id + '-additional'}>
+                      {joinText.joinAdditionalOn}
+                      <input id={id + '-additional'} className="form-control form-control-sm" defaultValue={join.additionalOn}
+                        onBlur={(event) => {
+                          const additionalOn = event.target.value.trim();
+                          if (additionalOn !== join.additionalOn) dispatch(updateJoin({ ...join, additionalOn }));
+                        }}
+                      />
+                    </label>
+                  )}
+                </div>
+              )}
               <div className="dropdown-divider" />
               <button
                 className="dropdown-item"

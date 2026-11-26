@@ -17,7 +17,7 @@ export const ValueInput: React.FC<ValueInputProps> = ({ column, index, returning
   const handleChange = (e: React.ChangeEvent<HTMLInputElement>) => {
     const updatedColumn = _.cloneDeep(column);
     updatedColumn.column_values = column.column_values.map((value) =>
-      value.id === parseInt(e.target.name, 10) ? { ...value, value: e.target.value } : value,
+      value.id === parseInt(e.target.name, 10) ? { id: value.id, value: e.target.value } : value,
     );
     dispatch(updateColumn(updatedColumn));
   };
@@ -28,7 +28,7 @@ export const ValueInput: React.FC<ValueInputProps> = ({ column, index, returning
       name={index.toString()}
       type="text"
       placeholder="NULL"
-      defaultValue={column.column_values[index].value}
+      value={column.column_values[index].value}
       onChange={handleChange}
       disabled={returningOnly}
     />

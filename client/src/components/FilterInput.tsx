@@ -1,4 +1,4 @@
-import React, { useState, ChangeEvent } from 'react';
+import React, { useState, useEffect, ChangeEvent } from 'react';
 import { Input } from 'reactstrap';
 import { updateColumnFilter } from '../actions/queryActions';
 import { useAppDispatch } from '../hooks';
@@ -14,11 +14,14 @@ const FilterInput: React.FC<FilterInputProps> = ({ value, filterId, columnId, re
   const [filterValue, setFilterValue] = useState<string>(value);
   const dispatch = useAppDispatch();
 
+  useEffect(() => setFilterValue(value), [value]);
+
   const handleChange = (e: ChangeEvent<HTMLInputElement>) => {
     setFilterValue(e.target.value);
   };
 
   const handleSave = () => {
+    if (filterValue === value) return;
     const data = {
       filterId,
       columnId,

@@ -10,6 +10,7 @@ import TableColumn from './TableColumn';
 import { useAppDispatch, useAppSelector } from '../hooks';
 import { QueryTableType, QueryColumnType } from '../types/queryTypes';
 import { LanguageType } from '../types/settingsType';
+import { buildQuery } from '../utils/queryBuilder';
 import { createEmptyColumn } from '../utils/columnUtils';
 
 interface QueryTableHeaderProps {
@@ -28,6 +29,7 @@ const QueryTableHeader: React.FC<QueryTableHeaderProps> = ({
   handleRemoveTable,
 }) => {
   const [popoverOpen, setPopoverOpen] = useState(false);
+  const [showDerived, setShowDerived] = useState(false);
   const isCte = data.table_type === 'CTE';
 
   const togglePopover = () => {
@@ -102,6 +104,18 @@ const QueryTableHeader: React.FC<QueryTableHeaderProps> = ({
           alias: {data.table_alias}
         </span>
       )}
+      {data.derivedQuery && (
+        <Button type="button" size="sm" color="light" className="nodrag mx-1 my-1"
+          aria-expanded={showDerived} onClick={() => setShowDerived(!showDerived)}>
+          {translations[language.code].queryBuilder.derivedSourceLabel}
+        </Button>
+      )}
+      {showDerived && data.derivedQuery && (
+        <pre className="mx-1 mb-1 p-1 border rounded small nowheel"
+          style={{ maxWidth: '340px', maxHeight: '12rem', overflow: 'auto' }}>
+          {buildQuery({ data: data.derivedQuery, queries: [] })}
+        </pre>
+      )}
       <QueryTablePopover target={target} data={data} toggle={togglePopover} toggleStatus={popoverOpen} />
     </CardTitle>
   );
@@ -114,6 +128,10 @@ interface QueryTableBodyProps {
 }
 
 const QueryTableBody: React.FC<QueryTableBodyProps> = React.memo(({ data, id, constructData }) => {
+  const language = useAppSelector((state) => state.settings.language);
+  const duplicated = new Set(data.columns.filter((column, index) =>
+    data.columns.findIndex((item) => item.column_name === column.column_name) !== index)
+    .map((column) => column.column_name));
   const debouncedResize = useCallback(
     _.debounce(() => {
       window.dispatchEvent(new Event('resize'));
@@ -153,12 +171,19 @@ const QueryTableBody: React.FC<QueryTableBodyProps> = React.memo(({ data, id, co
         </div>
 
         {data.columns.filter((column) => column.column_name.toLowerCase() !== 'xmin').map((column) => {
-          const columnId = `${data.id}-column-${column.column_name}`;
+          const ambiguous = duplicated.has(column.column_name);
+          const columnId = data.id + '-column-' + column.column_name + (ambiguous ? '-' + column.ordinal_position : '');
 
           return (
             <div key={columnId} id={columnId} className="column-container">
               <div>
-                <TableColumn id={`${id}-table-column-${column.column_name}`} data={constructData(column)} />
+                {ambiguous ? (
+                  <div className="small px-1 py-1 text-muted"
+                    title={translations[language.code].queryBuilder.ambiguousSourceColumn}>
+                    {column.column_name} · {column.ordinal_position}
+                  </div>
+                ) : <TableColumn id={id + '-table-column-' + column.column_name} data={constructData(column)} />}
+
               </div>
             </div>
           );

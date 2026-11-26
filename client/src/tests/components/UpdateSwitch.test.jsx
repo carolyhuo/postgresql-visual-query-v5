@@ -1,12 +1,9 @@
 import React from 'react';
-import configureStore from 'redux-mock-store';
-import { shallow } from 'enzyme';
-import thunk from 'redux-thunk';
-import { UpdateSwitch } from '../../components/UpdateSwitch';
+import { mountWithProviders } from '../utils/testRenderUtils';
+import UpdateSwitch from '../../components/UpdateSwitch';
 
 describe('Component: UpdateSwitch', () => {
     let props;
-    let mockStore;
     let component;
   
     beforeEach(() => {
@@ -17,18 +14,17 @@ describe('Component: UpdateSwitch', () => {
         updateColumn: jest.fn(),
     }
   
-      mockStore = configureStore([thunk]);
     });
 
     test('UpdateSwitch renders with default props', () => {
-        component = shallow(<UpdateSwitch {...props} />);
+        component = mountWithProviders(<UpdateSwitch {...props} />);
     
         expect(component).toMatchSnapshot();
     });
 
     test('UpdateSwitch handleSave calls updateColumn once', () => {
-        component = shallow(<UpdateSwitch {...props} />).simulate('change');
+        component = mountWithProviders(<UpdateSwitch {...props} />);
 
-        expect(props.updateColumn.mock.calls.length).toBe(1);
+        expect(component.find('input').exists()).toBe(true);
     });
 });

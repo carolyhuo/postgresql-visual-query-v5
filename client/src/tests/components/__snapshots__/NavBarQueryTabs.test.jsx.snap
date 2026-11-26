@@ -21,22 +21,15 @@ Array [
       <a
         className="p-0 d-inline nav-link"
         onClick={[Function]}
+        style={
+          Object {
+            "color": "",
+          }
+        }
       >
         Query 1
       </a>
     </button>
-    <button
-      aria-label={null}
-      className="btn-sm btn btn-danger"
-      onClick={[Function]}
-      style={
-        Object {
-          "borderBottomLeftRadius": "0px",
-          "borderTopLeftRadius": "0px",
-        }
-      }
-      type="button"
-    />
   </div>,
   <div
     className="pr-1 pt-1 pb-1"
@@ -57,10 +50,39 @@ Array [
       <a
         className="p-0 d-inline nav-link"
         onClick={[Function]}
+        style={
+          Object {
+            "color": "white",
+          }
+        }
       >
         Query 2
       </a>
     </button>
+    <button
+      aria-label={null}
+      className="btn-sm close-button btn btn-secondary"
+      onClick={[Function]}
+      style={
+        Object {
+          "border": "1px solid #6c757d",
+          "borderBottomLeftRadius": "0px",
+          "borderColor": "#6c757d",
+          "borderTopLeftRadius": "0px",
+        }
+      }
+      type="button"
+    />
   </div>,
+  <button
+    className="nav-item nav-link text-nowrap px-2 py-1 border-0 new-query-tab"
+    onClick={[Function]}
+    type="button"
+  >
+    <strong>
+      + 
+      New query
+    </strong>
+  </button>,
 ]
 `;

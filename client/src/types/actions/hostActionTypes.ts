@@ -17,7 +17,6 @@ export interface UpdateHostAction {
   type: typeof UPDATE_HOST;
   payload: {
     user: string;
-    password: string;
     database: string;
   };
 }

@@ -1,96 +1,117 @@
-import Router from "express-promise-router";
-import connectToDatabase, { connectToPostgres } from "../utils.js";
-import queries from "../queries.js";
+import Router from 'express-promise-router';
+// eslint-disable-next-line import/extensions
+import connectToDatabase, { connectToPostgres } from '../utils.js';
+// eslint-disable-next-line import/extensions
+import queries from '../queries.js';
 
 const router = new Router();
 
-router.post("/tables", async (req, res) => {
-  const db = await connectToDatabase(req, res);
+const sendDatabaseError = (res, err) => {
+  const status = {
+    ENOTFOUND: 502,
+    ETIMEDOUT: 504,
+    28000: 401,
+    '28P01': 401
+  }[err.code] || 500;
+  const message = {
+    ENOTFOUND: 'Error: Host not found (code: ENOTFOUND)',
+    ETIMEDOUT: 'Error: Connection timed out (code: ETIMEDOUT)',
+    28000: 'Invalid username or password',
+    '28P01': 'Invalid username or password'
+  }[err.code] || 'An unexpected error occurred';
 
-  db.query(queries.postgre.tables, (err, queryRes) => {
-    res.json(queryRes);
-    db.end();
-  });
-});
+  console.error('Database request failed:', err);
+  if (!res.headersSent) {
+    res.status(status).json({ message });
+  }
+};
 
-router.post("/constraints", async (req, res) => {
-  const db = await connectToDatabase(req, res);
+const withDatabase = (connect, handler) => async (req, res) => {
+  let db;
+  let result;
+  let error;
 
-  db.query(queries.postgre.constraints, (err, queryRes) => {
-    res.json(queryRes);
-    db.end();
-  });
-});
-
-router.post("/columns", async (req, res) => {
-  const db = await connectToDatabase(req, res);
-
-  db.query(queries.postgre.columns, (err, queryRes) => {
-    res.json(queryRes);
-    db.end();
-  });
-});
-
-router.post("/databases", async (req, res) => {
   try {
-    const db = await connectToPostgres(req, res);
-    await db.query(queries.postgre.databases, (err, queryRes) => {
-      if (queryRes && queryRes.rows) {
-        // filfer alphabetical order
-        queryRes.rows = queryRes.rows.sort((a, b) =>
-          a.Name.localeCompare(b.Name),
-        );
-        queryRes.rows = queryRes.rows.filter(
-          (row) => !["postgres", "template0", "template1"].includes(row.Name),
-        );
+    db = await connect(req);
+    result = await handler(db);
+  } catch (err) {
+    error = err;
+  } finally {
+    if (db) {
+      try {
+        await db.end();
+      } catch (err) {
+        if (error) {
+          console.error('Error closing database client:', err);
+        } else {
+          error = err;
+        }
       }
-      res.json(queryRes);
-      db.end();
-    });
-  } catch (err) {
-    console.error("Error in /databases route:", err);
-    res.status(500).json({ message: "An unexpected error occurred" });
+    }
   }
-});
 
-router.post("/login", async (req, res) => {
-  try {
-    const db = await connectToPostgres(req, res);
-    res.json({ connected: db["_connected"] });
-    db.end();
-  } catch (err) {
-    console.error("Error in /databases route:", err);
-    res.status(500).json({ message: "An unexpected error occurred" });
+  if (error) {
+    return sendDatabaseError(res, error);
   }
-});
+  return res.json(result);
+};
 
-router.post("/version", async (req, res) => {
-  try {
-    const db = await connectToPostgres(req, res);
-    await db.query(queries.postgre.databaseVersion, (err, queryRes) => {
-      res.json(queryRes.rows[0]);
-      db.end();
-    });
-  } catch (err) {
-    console.error("Error in /databases route:", err);
-    res.status(500).json({ message: "An unexpected error occurred" });
-  }
-});
+router.post(
+  '/tables',
+  withDatabase(connectToDatabase, async (db) => {
+    const queryRes = await db.query(queries.postgre.tables);
+    return queryRes;
+  })
+);
 
-router.post("/reserved-keywords", async (req, res) => {
-  try {
-    const db = await connectToPostgres(req, res);
-    await db.query(queries.postgre.reservedKeywords, (err, queryRes) => {
-      const reservedKeywords = queryRes.rows.filter(
-        (row) => row.catdesc !== "unreserved",
-      );
-      res.json(reservedKeywords);
-      db.end();
-    });
-  } catch (err) {
-    console.error("Error in /databases route:", err);
-    res.status(500).json({ message: "An unexpected error occurred" });
-  }
-});
+router.post(
+  '/constraints',
+  withDatabase(connectToDatabase, async (db) => {
+    const queryRes = await db.query(queries.postgre.constraints);
+    return queryRes;
+  })
+);
+
+router.post(
+  '/columns',
+  withDatabase(connectToDatabase, async (db) => {
+    const queryRes = await db.query(queries.postgre.columns);
+    return queryRes;
+  })
+);
+
+router.post(
+  '/databases',
+  withDatabase(connectToPostgres, async (db) => {
+    const queryRes = await db.query(queries.postgre.databases);
+    if (queryRes.rows) {
+      queryRes.rows = queryRes.rows
+        .sort((a, b) => a.Name.localeCompare(b.Name))
+        .filter(row => !['postgres', 'template0', 'template1'].includes(row.Name));
+    }
+    return queryRes;
+  })
+);
+
+router.post(
+  '/login',
+  withDatabase(connectToPostgres, async () => ({ connected: true }))
+);
+
+router.post(
+  '/version',
+  withDatabase(connectToPostgres, async (db) => {
+    const queryRes = await db.query(queries.postgre.databaseVersion);
+    return queryRes.rows[0];
+  })
+);
+
+router.post(
+  '/reserved-keywords',
+  withDatabase(connectToPostgres, async (db) => {
+    const queryRes = await db.query(queries.postgre.reservedKeywords);
+    return queryRes.rows.filter(row => row.catdesc !== 'unreserved');
+  })
+);
 
 export default router;

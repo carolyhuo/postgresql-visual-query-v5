@@ -26,6 +26,7 @@ import {
   RESET_QUERY,
   SET_ACTIVE_QUERY,
   SET_ACTIVE_TAB,
+  UPDATE_ACTIVE_CTE_FROM_CANVAS,
   SET_LIMIT_VALUE,
   SWITCH_DISTINCT,
   SWITCH_FROM_QUERY,
@@ -78,6 +79,12 @@ export interface SetActiveQueryAction {
 export interface SetActiveTabAction {
   type: typeof SET_ACTIVE_TAB;
   payload: string;
+}
+
+export interface UpdateActiveCteFromCanvasAction {
+  type: typeof UPDATE_ACTIVE_CTE_FROM_CANVAS;
+  payload: QueryType;
+  queries?: QueryType[];
 }
 
 export interface AddCteAction {
@@ -365,6 +372,7 @@ export interface AddResultFulfilledAction {
 export type QueryActions =
   | SetActiveQueryAction
   | SetActiveTabAction
+  | UpdateActiveCteFromCanvasAction
   | AddCteAction
   | RemoveCteAction
   | AddColumnAction

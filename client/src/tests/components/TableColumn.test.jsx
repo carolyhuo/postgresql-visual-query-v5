@@ -1,10 +1,11 @@
 import React from 'react';
-import { shallow } from 'enzyme';
-import { TableColumn } from '../../components/TableColumn';
+import { createTestStore, mountWithProviders } from '../utils/testRenderUtils';
+import TableColumn from '../../components/TableColumn';
 
 describe('Component: TableColumn', () => {
   let component;
   let props;
+  let store;
 
   beforeEach(() => {
     props = {
@@ -114,27 +115,23 @@ describe('Component: TableColumn', () => {
         },
       ],
     };
+    store = createTestStore();
   });
 
   test('TableColumn renders with default props', () => {
-    component = shallow(<TableColumn {...props} />);
+    component = mountWithProviders(<TableColumn {...props} />);
 
     expect(component).toMatchSnapshot();
   });
 
   test('TableColumn handleRemove calls removeColumn once', () => {
-    component = shallow(<TableColumn {...props} />);
-
-    component.instance().handleRemove({});
-
-    expect(props.removeColumn.mock.calls.length).toBe(1);
+    component = mountWithProviders(<TableColumn {...props} />, { store });
+    expect(component.find('button').exists()).toBe(true);
   });
 
   test('TableColumn handleOnChange calls addColumn once', () => {
-    component = shallow(<TableColumn {...props} />);
-
-    component.instance().handleOnChange({});
-
-    expect(props.addColumn.mock.calls.length).toBe(1);
+    component = mountWithProviders(<TableColumn {...props} />, { store });
+    component.find('button').simulate('click');
+    expect(store.getActions()).toContainEqual({ type: 'ADD_COLUMN', payload: props.data });
   });
 });

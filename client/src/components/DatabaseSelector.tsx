@@ -5,22 +5,25 @@ import { connectToDatabase, fetchAvailableDatabases } from '../actions/databaseA
 import { logout, getDatabaseVersion, getReservedKeywords } from '../actions/hostActions';
 import { translations } from '../utils/translations';
 import { useAppDispatch, useAppSelector } from '../hooks';
+import { getConnectionCredentials } from '../utils/credentials';
 
 const DatabaseSelector: React.FC = () => {
   const dispatch = useAppDispatch();
   const [searchTerm, setSearchTerm] = useState<string>('');
   const availableDatabases = useAppSelector((state) => state.database.availableDatabases);
   const { database } = useAppSelector((state) => state.host);
-  const { user, password, psqlVersion, connected } = useAppSelector((state) => state.host);
+  const { user, psqlVersion, connected } = useAppSelector((state) => state.host);
   const language = useAppSelector((state) => state.settings.language);
 
   useEffect(() => {
+    const password = getConnectionCredentials().password;
     dispatch(fetchAvailableDatabases({ user, password, database: database }));
     dispatch(getDatabaseVersion({ user, password }));
     dispatch(getReservedKeywords({ user, password }));
-  }, [dispatch, user, password]);
+  }, [dispatch, user, database]);
 
   const handleDatabaseClick = (database: string) => {
+    const password = getConnectionCredentials().password;
     const params = {
       user,
       password,

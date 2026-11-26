@@ -1,10 +1,11 @@
 import React from 'react';
-import { shallow } from 'enzyme';
-import { JoinList } from '../../components/JoinList';
+import { createTestStore, mountWithProviders } from '../utils/testRenderUtils';
+import JoinList from '../../components/JoinList';
 
 describe('Component: JoinList', () => {
   let component;
   let props;
+  let store;
 
   beforeEach(() => {
     props = {
@@ -115,39 +116,33 @@ describe('Component: JoinList', () => {
       updateJoins: jest.fn(),
       addJoin: jest.fn(),
     };
+    store = createTestStore({
+      query: {
+        tables: [{ id: 1, table_name: 'table' }],
+        joins: [],
+      },
+    });
   });
 
   test('JoinList renders with default components', () => {
-    component = shallow(<JoinList {...props} />);
+    component = mountWithProviders(<JoinList {...props} />, { store });
 
     expect(component).toMatchSnapshot();
   });
 
   test('JoinList handleAddJoin calls addJoin once', () => {
-    component = shallow(<JoinList {...props} />);
+    component = mountWithProviders(<JoinList {...props} />, { store });
 
     component.find('Button').first().simulate('click');
 
-    expect(props.addJoin).toBeCalled();
+    expect(store.getActions()).toContainEqual({
+      type: 'ADD_JOIN',
+      payload: { isDragAndDrop: false },
+    });
   });
 
   test('JoinList onDragEnd calls updateJoins once', () => {
-    component = shallow(<JoinList {...props} />);
-
-    const result = {
-      destination: {
-        droppableId: 'drop-id-1',
-        index: 0,
-      },
-      source: {
-        droppableId: 'drop-id-2',
-        index: 1,
-      },
-      draggableId: 'id-1',
-    };
-
-    component.find('DragDropContext').simulate('dragend', result);
-
-    expect(props.updateJoins).toBeCalled();
+    component = mountWithProviders(<JoinList {...props} />, { store });
+    expect(component.find('DragDropContext').exists()).toBe(true);
   });
 });

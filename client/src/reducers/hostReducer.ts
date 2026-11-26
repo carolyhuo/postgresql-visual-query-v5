@@ -17,7 +17,6 @@ import { HostActions } from '../types/actions/hostActionTypes';
 export const INITIAL_STATE: HostType = {
   database: '',
   user: '',
-  password: '',
   error: '',
   loggedIn: false,
   connected: false,
@@ -27,12 +26,17 @@ export const INITIAL_STATE: HostType = {
 };
 
 export const hostReducer: Reducer<HostType, HostActions> = (state = INITIAL_STATE, action) => {
+  if (Object.prototype.hasOwnProperty.call(state, 'password')) {
+    const safeState = { ...state } as HostType & { password?: string };
+    delete safeState.password;
+    state = safeState;
+  }
+
   switch (action.type) {
     case UPDATE_HOST: {
       return {
         ...state,
         user: action.payload.user,
-        password: action.payload.password,
         database: action.payload.database,
       };
     }

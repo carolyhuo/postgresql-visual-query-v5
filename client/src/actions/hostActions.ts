@@ -1,5 +1,6 @@
 import axiosClient from '../utils/axiosClient';
 import { Dispatch } from 'redux';
+import { clearConnectionCredentials } from '../utils/credentials';
 import { CLOSE_ALL_TABLE_VIEWS } from './tableViewActions';
 
 export const DELETE_QUERY = 'DELETE_QUERY';
@@ -35,6 +36,7 @@ export const disconnect =
 export const logout =
   () =>
   (dispatch: Dispatch): void => {
+    clearConnectionCredentials();
     dispatch({ type: DELETE_QUERY });
     dispatch({ type: DELETE_DATABASE });
     dispatch({ type: DELETE_QUERIES });

@@ -4,6 +4,7 @@ import {
   CHANGE_QUERY_TYPE,
   REMOVE_CTE,
   SET_ACTIVE_TAB,
+  UPDATE_ACTIVE_CTE_FROM_CANVAS,
   UPDATE_TABLE_POSITIONS,
 } from '../../actions/queryActions';
 import { createEmptyColumn } from '../../utils/columnUtils';
@@ -134,6 +135,66 @@ describe('query reducer', () => {
     expect(nextState.ctes).toEqual([]);
   });
 
+  test('REMOVE_CTE cleans references from the active workspace and dependent CTE queries', () => {
+    const removedTable = {
+      id: 2,
+      table_name: 'first_cte',
+      table_schema: '',
+      table_type: 'CTE',
+    };
+    const retainedTable = {
+      id: 3,
+      table_name: 'source_table',
+      table_schema: 'public',
+      table_type: 'BASE TABLE',
+    };
+    const activeCteQuery = {
+      ...INITIAL_STATE,
+      tables: [removedTable, retainedTable],
+      columns: [
+        { id: 1, table_id: removedTable.id, table_name: removedTable.table_name, table_schema: '' },
+        { id: 2, table_id: retainedTable.id, table_name: retainedTable.table_name, table_schema: 'public' },
+      ],
+      joins: [],
+      using: [
+        {
+          id: 1,
+          main_table: retainedTable,
+          conditions: [{ secondary_table: removedTable }],
+        },
+      ],
+    };
+    const state = {
+      ...activeCteQuery,
+      activeTab: 'cte-2',
+      ctes: [
+        { id: 'cte-1', name: 'first_cte', query: { ...INITIAL_STATE } },
+        { id: 'cte-2', name: 'second_cte', query: activeCteQuery },
+      ],
+      mainQueryBackup: {
+        ...INITIAL_STATE,
+        tables: [removedTable],
+        columns: [{ id: 3, table_id: removedTable.id, table_name: removedTable.table_name, table_schema: '' }],
+      },
+    };
+
+    const nextState = queryReducer(state, { type: REMOVE_CTE, payload: 'cte-1' });
+
+    expect(nextState.activeTab).toBe('cte-2');
+    expect(nextState.tables).toEqual([retainedTable]);
+    expect(nextState.columns).toEqual([activeCteQuery.columns[1]]);
+    expect(nextState.using).toEqual([]);
+    expect(nextState.mainQueryBackup.tables).toEqual([]);
+    expect(nextState.mainQueryBackup.columns).toEqual([]);
+    expect(nextState.ctes).toHaveLength(1);
+    expect(nextState.ctes[0].query.tables).toEqual([retainedTable]);
+    expect(nextState.ctes[0].query.columns).toEqual([activeCteQuery.columns[1]]);
+    expect(() => queryReducer({ ...nextState, ctes: [{ id: 'cte-3', name: 'third_cte', query: {} }] }, {
+      type: REMOVE_CTE,
+      payload: 'cte-3',
+    })).not.toThrow();
+  });
+
   test('SET_ACTIVE_TAB saves the main query and loads the selected CTE workspace', () => {
     const mainTable = { id: 1, table_name: 'main_table' };
     const cteTable = { id: 2, table_name: 'cte_table' };
@@ -183,6 +244,7 @@ describe('query reducer', () => {
       type: SET_ACTIVE_TAB,
       payload: 'cte-1',
     });
+
     const editedCteState = {
       ...cteState,
       tables: [{ id: 3, table_name: 'edited_cte_table' }],
@@ -201,6 +263,67 @@ describe('query reducer', () => {
     expect(mainState.tables).toEqual([{ id: 1, table_name: 'main_table' }]);
     expect(restoredCteState.tables).toEqual([{ id: 3, table_name: 'edited_cte_table' }]);
     expect(restoredCteState.columns).toEqual([{ id: 1, column_name: 'edited_column' }]);
+  });
+
+  test('UPDATE_ACTIVE_CTE_FROM_CANVAS replaces only the active CTE workspace', () => {
+    const mainQueryBackup = {
+      ...INITIAL_STATE,
+      tables: [{ id: 1, table_name: 'main_table' }],
+    };
+    const ctes = [
+      {
+        id: 'cte-1',
+        name: 'first_cte',
+        query: { ...INITIAL_STATE, id: -1, queryName: 'first_cte' },
+      },
+      {
+        id: 'cte-2',
+        name: 'second_cte',
+        query: {
+          ...INITIAL_STATE,
+          id: -1,
+          queryName: 'second_cte',
+          tables: [{ id: 2, table_name: 'untouched_table' }],
+        },
+      },
+    ];
+    const state = {
+      ...INITIAL_STATE,
+      activeTab: 'cte-1',
+      mainQueryBackup,
+      ctes,
+      tables: [{ id: 3, table_name: 'old_active_table' }],
+    };
+    const importedQuery = {
+      ...INITIAL_STATE,
+      id: -1,
+      queryName: 'first_cte',
+      tables: [{ id: 4, table_name: 'imported_table' }],
+      columns: [{ id: 1, column_name: 'imported_column' }],
+    };
+
+    const nextState = queryReducer(state, {
+      type: UPDATE_ACTIVE_CTE_FROM_CANVAS,
+      payload: importedQuery,
+    });
+
+    expect(nextState.activeTab).toBe('cte-1');
+    expect(nextState.tables).toEqual(importedQuery.tables);
+    expect(nextState.columns).toEqual(importedQuery.columns);
+    expect(nextState.ctes).toHaveLength(2);
+    expect(nextState.ctes[0].query).toMatchObject({
+      tables: importedQuery.tables,
+      columns: importedQuery.columns,
+      queryName: 'first_cte',
+    });
+    expect(nextState.ctes[1]).toEqual(ctes[1]);
+    expect(nextState.mainQueryBackup.sql.replace(/\s+/g, ' ')).toBe(
+      'WITH first_cte AS ( SELECT * FROM imported_table ), second_cte AS ( SELECT * FROM untouched_table ) SELECT * FROM main_table;',
+    );
+    expect({
+      ...nextState.mainQueryBackup,
+      sql: mainQueryBackup.sql,
+    }).toEqual(mainQueryBackup);
   });
 
   test('SET_ACTIVE_TAB switches directly between CTE workspaces and preserves their state', () => {

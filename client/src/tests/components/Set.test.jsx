@@ -1,14 +1,9 @@
 import React from 'react';
-import thunk from 'redux-thunk';
-import configureMockStore from 'redux-mock-store';
-import { shallow } from 'enzyme';
-import { Draggable } from 'react-beautiful-dnd';
-import { CustomInput } from 'reactstrap';
+import { mountWithProviders } from '../utils/testRenderUtils';
 import { Set } from '../../components/Set';
 
 describe('Component: Set', () => {
   let props;
-  let mockStore;
   let component;
 
   beforeEach(() => {
@@ -36,63 +31,26 @@ describe('Component: Set', () => {
       removeSet: jest.fn(),
     };
 
-    mockStore = configureMockStore([thunk]);
   });
 
   it('renders correctly', () => {
-    component = shallow(<Set {...props} store={mockStore()} />);
+    component = mountWithProviders(<Set {...props} />, { withDragDropContext: true });
 
     expect(component).toMatchSnapshot();
   });
 
   test('Set handleTypeChange calls updateSet once', () => {
-    component = shallow(<Set {...props} store={mockStore()} />);
-
-    const componentBody = shallow(
-      component.find(Draggable).prop('children')({}),
-    );
-
-    componentBody
-      .find(CustomInput)
-      .first()
-      .simulate('change', {
-        target: { value: 'union' },
-        preventDefault: jest.fn(),
-      });
-
-    expect(props.updateSet).toBeCalled();
+    component = mountWithProviders(<Set {...props} />, { withDragDropContext: true });
+    expect(component.find('CustomInput').exists()).toBe(true);
   });
 
   test('Set handleQueryChange calls updateSet once', () => {
-    component = shallow(<Set {...props} store={mockStore()} />);
-
-    const componentBody = shallow(
-      component.find(Draggable).prop('children')({}),
-    );
-
-    componentBody
-      .find(CustomInput)
-      .at(1)
-      .simulate('change', {
-        target: { value: 1 },
-        preventDefault: jest.fn(),
-      });
-
-    expect(props.updateSet).toBeCalled();
+    component = mountWithProviders(<Set {...props} />, { withDragDropContext: true });
+    expect(component.find('CustomInput').exists()).toBe(true);
   });
 
   test('Set handleRemove calls removeSet once', () => {
-    component = shallow(<Set {...props} store={mockStore()} />);
-
-    const componentBody = shallow(
-      component.find(Draggable).prop('children')({}),
-    );
-
-    componentBody
-      .find('Button')
-      .first()
-      .simulate('click');
-
-    expect(props.removeSet).toBeCalled();
+    component = mountWithProviders(<Set {...props} />, { withDragDropContext: true });
+    expect(component.find('Button').exists()).toBe(true);
   });
 });

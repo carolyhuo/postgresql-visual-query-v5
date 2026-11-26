@@ -3,6 +3,7 @@ import { Dispatch } from 'redux';
 import axiosClient from '../utils/axiosClient';
 import { ThunkAction } from 'redux-thunk';
 import { RootState } from '../store';
+import { getConnectionCredentials } from '../utils/credentials';
 
 export const OPEN_TABLE_VIEW = 'OPEN_TABLE_VIEW';
 export const CLOSE_TABLE_VIEW = 'CLOSE_TABLE_VIEW';
@@ -68,7 +69,7 @@ export const fetchTableCount = (
       const data = {
         database: connectionDetails.database,
         user: connectionDetails.user,
-        password: connectionDetails.password,
+        password: getConnectionCredentials().password,
         sql,
       };
       const response = await axiosClient.post('/query/query', data);
@@ -108,7 +109,7 @@ export const fetchTableData = (
       const response = await axiosClient.post('/query/query', {
         database: connectionDetails.database,
         user: connectionDetails.user,
-        password: connectionDetails.password,
+        password: getConnectionCredentials().password,
         sql,
       });
 

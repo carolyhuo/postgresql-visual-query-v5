@@ -1,10 +1,11 @@
-import { AST, Parser } from 'node-sql-parser';
-import { QueryType } from '../types/queryTypes';
+import { AST } from 'node-sql-parser';
+import { sqlTokens } from './sqlTokens';
+import { parseCanvasSql } from './canvasSqlParser';
+import { CTEType, QueryType } from '../types/queryTypes';
 import { buildQuery } from './queryBuilder';
 import {
   assertCanvasImportPreserved,
   mapSqlAstToQueryState,
-  normalizeSqlForCanvas,
   SqlCanvasMetadata,
 } from './sqlToCanvas';
 
@@ -13,16 +14,19 @@ export const prepareCanvasImport = (
   template: QueryType,
   metadata: SqlCanvasMetadata,
   queries: QueryType[],
+  inheritedCtes: CTEType[] = [],
 ): QueryType => {
-  const parser = new Parser();
-  const parse = (text: string) => parser.astify(normalizeSqlForCanvas(text), { database: 'Postgresql' });
-  const original = parse(sql);
-  const candidate = mapSqlAstToQueryState(original, template, metadata);
+  const original = parseCanvasSql(sql);
+  const quotedIdentifiers = new Set(
+    sqlTokens(sql).map((token) => token.text).filter((token) => token.startsWith('"'))
+      .map((identifier) => identifier.slice(1, -1).replace(/""/g, '"')),
+  );
+  const candidate = mapSqlAstToQueryState(original, template, metadata, quotedIdentifiers, inheritedCtes);
   const generated = buildQuery({ data: candidate, queries: [...queries, candidate] });
 
   let generatedAst: AST | AST[];
   try {
-    generatedAst = parse(generated);
+    generatedAst = parseCanvasSql(generated);
   } catch (error) {
     const message = error instanceof Error ? error.message : String(error);
     throw new Error(`Could not verify generated SQL: ${message}`);

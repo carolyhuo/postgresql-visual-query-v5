@@ -12,9 +12,10 @@ import { SetType } from '../types/queryTypes';
 
 const SetList: React.FC = () => {
   const dispatch = useAppDispatch();
-  const { sets, tables, language, queryId, queryName } = useAppSelector((state: RootState) => ({
+  const { sets, tables, columns, language, queryId, queryName } = useAppSelector((state: RootState) => ({
     sets: state.query.sets,
     tables: state.query.tables,
+    columns: state.query.columns,
     language: state.settings.language,
     queryId: state.query.id,
     queryName: state.query.queryName,
@@ -50,7 +51,15 @@ const SetList: React.FC = () => {
   return (
     <div>
       <div className="text-info">
-        <Button className="mb-1" outline color="info" size="sm" onClick={handleAddSet} disabled={_.isEmpty(tables)}>
+        <Button
+          className="mb-1"
+          outline
+          color="info"
+          size="sm"
+          aria-label={translations[language.code].queryBuilder.addSet}
+          onClick={handleAddSet}
+          disabled={_.isEmpty(tables) && !columns.some((column) => column.display_in_query)}
+        >
           <FontAwesomeIcon icon="plus" />
         </Button>{' '}
         {translations[language.code].queryBuilder.addSet}

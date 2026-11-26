@@ -52,7 +52,6 @@ export interface UpdateHostAction {
   payload: {
     database?: string;
     user: string;
-    password: string;
   };
 }
 

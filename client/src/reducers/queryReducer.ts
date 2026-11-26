@@ -48,12 +48,14 @@ import {
   REMOVE_FILTER_ROW,
   UPDATE_COLUMN_FILTER,
   SET_ACTIVE_TAB,
+  UPDATE_ACTIVE_CTE_FROM_CANVAS,
 } from '../actions/queryActions';
 import { buildQuery, buildDeleteQuery, buildInsertQuery, buildUpdateQuery } from '../utils/queryBuilder';
 import { QueryType } from '../types/queryTypes';
 import { QueryActions } from '../types/actions/queryActionTypes';
 import { Reducer } from 'redux';
 import { createEmptyColumn } from '../utils/columnUtils';
+import { replaceCteAndRefreshDependents } from '../utils/cteTableUtils';
 
 export const INITIAL_STATE: QueryType = {
   id: 0,
@@ -127,7 +129,7 @@ const switchActiveTab = (state: QueryType, targetTabId: string): QueryType => {
             ...cte,
             query: {
               ..._.omit(INITIAL_STATE, ['ctes', 'activeTab', 'mainQueryBackup']),
-              ..._.cloneDeep(_.omit(cte.query || {}, ['ctes', 'activeTab', 'mainQueryBackup'])),
+              ..._.cloneDeep(_.omit(cte.query || {}, ['activeTab', 'mainQueryBackup'])),
               ...currentWorkspace,
               id: cte.query?.id ?? -1,
               queryName: cte.query?.queryName ?? cte.name,
@@ -160,7 +162,8 @@ const switchActiveTab = (state: QueryType, targetTabId: string): QueryType => {
 };
 
 const removeCteTableReferences = (query: QueryType, cteName: string): QueryType => {
-  const removedTables = query.tables.filter((table) => table.table_type === 'CTE' && table.table_name === cteName);
+  const tables = query.tables || [];
+  const removedTables = tables.filter((table) => table.table_type === 'CTE' && table.table_name === cteName);
   const removedTableIds = new Set(removedTables.map((table) => table.id));
   const isRemovedTableReference = (
     table: { id?: number; table_name?: string; table_schema?: string } | null | undefined,
@@ -171,21 +174,25 @@ const removeCteTableReferences = (query: QueryType, cteName: string): QueryType 
 
   return {
     ...query,
-    tables: query.tables.filter((table) => !removedTableIds.has(table.id)),
-    columns: query.columns.filter(
+    tables: tables.filter((table) => !isRemovedTableReference(table)),
+    columns: (query.columns || []).filter(
       (column) =>
         !removedTableIds.has(column.table_id) &&
         !(column.table_name === cteName && (!column.table_schema || column.table_schema === '')),
     ),
-    joins: query.joins.filter(
+    joins: (query.joins || []).filter(
       (join) =>
         !isRemovedTableReference(join.main_table) &&
-        !join.conditions.some(
+        !(join.conditions || []).some(
           (condition) =>
             isRemovedTableReference(condition.main_table) || isRemovedTableReference(condition.secondary_table),
         ),
     ),
-    using: query.using.filter((using) => !isRemovedTableReference(using.main_table)),
+    using: (query.using || []).filter(
+      (using) =>
+        !isRemovedTableReference(using.main_table) &&
+        !(using.conditions || []).some((condition) => isRemovedTableReference(condition.secondary_table)),
+    ),
   };
 };
 
@@ -230,24 +237,72 @@ export const queryReducer: Reducer<QueryType, QueryActions> = (state = INITIAL_S
     }
     case REMOVE_CTE: {
       const removedCte = (state.ctes || []).find((cte) => cte.id === action.payload);
-      const stateOnMain = state.activeTab === action.payload ? switchActiveTab(state, 'main') : state;
+      if (!removedCte) return state;
+
+      const stateOnMain =
+        state.activeTab === action.payload || state.activeTab === removedCte.name
+          ? switchActiveTab(state, 'main')
+          : state;
+      const remainingCtes = (stateOnMain.ctes || []).filter((cte) => cte.id !== action.payload);
       const mainQueryBackup =
-        removedCte && stateOnMain.mainQueryBackup
+        stateOnMain.mainQueryBackup
           ? removeCteTableReferences(stateOnMain.mainQueryBackup, removedCte.name)
           : stateOnMain.mainQueryBackup;
-      const cleanedState =
-        stateOnMain.activeTab === 'main' && removedCte
-          ? removeCteTableReferences(stateOnMain, removedCte.name)
-          : stateOnMain;
+      const cleanedState = removeCteTableReferences(stateOnMain, removedCte.name);
 
       return {
         ...cleanedState,
         mainQueryBackup,
-        ctes: (cleanedState.ctes || []).filter((cte) => cte.id !== action.payload),
+        ctes: remainingCtes.map((cte) => ({
+          ...cte,
+          query: removeCteTableReferences(cte.query, removedCte.name),
+        })),
       };
     }
     case SET_ACTIVE_TAB: {
       return switchActiveTab(state, action.payload);
+    }
+    case UPDATE_ACTIVE_CTE_FROM_CANVAS: {
+      const ctes = state.ctes || [];
+      const activeCte = ctes.find(
+        (cte) => cte.id === state.activeTab || cte.name === state.activeTab,
+      );
+      if (!activeCte || state.activeTab === 'main') {
+        return state;
+      }
+
+      const importedQuery = action.payload;
+      const cteQuery = {
+        ..._.omit(INITIAL_STATE, ['ctes', 'activeTab', 'mainQueryBackup', 'id', 'queryName']),
+        ..._.omit(importedQuery, ['activeTab', 'mainQueryBackup', 'id', 'queryName']),
+        id: activeCte.query?.id ?? -1,
+        queryName: activeCte.name,
+        activeTab: 'main',
+        mainQueryBackup: null,
+      };
+
+      const updated = replaceCteAndRefreshDependents(
+        ctes,
+        { ...activeCte, query: cteQuery },
+        state.mainQueryBackup,
+      );
+      const mainQueryBackup = updated.mainQueryBackup && {
+        ...updated.mainQueryBackup,
+        sql: buildQuery({
+          data: { ...updated.mainQueryBackup, activeTab: 'main', ctes: updated.ctes },
+          queries: action.queries || [],
+        }),
+        result: null,
+        error: null,
+      };
+
+      return {
+        ...state,
+        ..._.omit(importedQuery, ['ctes', 'activeTab', 'mainQueryBackup', 'id', 'queryName']),
+        activeTab: state.activeTab,
+        ctes: updated.ctes,
+        mainQueryBackup,
+      };
     }
     case ADD_COLUMN: {
       const baseColumn = _.cloneDeep(action.payload);
@@ -925,10 +980,14 @@ export const queryReducer: Reducer<QueryType, QueryActions> = (state = INITIAL_S
       try {
         if (state.queryType === 'SELECT') {
           const selectSql = buildQuery({ data: state, queries: action.payload.queries });
+          const mainQueryBackup = state.activeTab && state.activeTab !== 'main' && state.mainQueryBackup
+            ? { ...state.mainQueryBackup, sql: selectSql, result: null, error: null }
+            : state.mainQueryBackup;
           return {
             ...state,
             sql: selectSql,
             error: null,
+            mainQueryBackup,
           };
         }
         if (state.queryType === 'DELETE') {
@@ -992,12 +1051,7 @@ export const queryReducer: Reducer<QueryType, QueryActions> = (state = INITIAL_S
       };
     }
     case ADD_SET: {
-      let id = 0;
-
-      if (state.sets.length > 0) {
-        id = state.sets[state.sets.length - 1].id + 1;
-      }
-
+      const id = Math.max(-1, ...state.sets.map((set) => set.id)) + 1;
       const set = {
         id,
         type: 'union',
@@ -1014,15 +1068,9 @@ export const queryReducer: Reducer<QueryType, QueryActions> = (state = INITIAL_S
       };
     }
     case UPDATE_SET: {
-      const sets = _.cloneDeep(state.sets);
-
-      if (action.payload.id > -1 && action.payload.id < state.sets.length) {
-        sets[action.payload.id] = action.payload;
-      }
-
       return {
         ...state,
-        sets,
+        sets: state.sets.map((set) => set.id === action.payload.id ? action.payload : set),
       };
     }
     case REMOVE_SET: {
@@ -1031,6 +1079,7 @@ export const queryReducer: Reducer<QueryType, QueryActions> = (state = INITIAL_S
       return {
         ...state,
         sets: filteredSets,
+        ...(filteredSets.length === 0 ? { setResult: undefined, parenthesizedSetOperand: false } : {}),
       };
     }
     case UPDATE_SETS_ORDER: {

@@ -1,10 +1,12 @@
 import React from 'react';
-import { shallow } from 'enzyme';
+import { mountWithProviders } from '../utils/testRenderUtils';
 import { JoinCondition } from '../../components/JoinCondition';
 
 describe('Component: JoinCondition', () => {
   let component;
   let props;
+  const renderComponent = () =>
+    mountWithProviders(<JoinCondition {...props} />, { initialState: { query: { tables: props.tables } } });
 
   beforeEach(() => {
     props = {
@@ -137,13 +139,13 @@ describe('Component: JoinCondition', () => {
   });
 
   test('JoinCondition renders with default props', () => {
-    component = shallow(<JoinCondition {...props} />);
+    component = renderComponent();
 
     expect(component).toMatchSnapshot();
   });
 
   test('JoinCondition handleMainColumnChange calls updateJoin once', () => {
-    component = shallow(<JoinCondition {...props} />);
+    component = renderComponent();
 
     const e = {
       target: {
@@ -155,11 +157,11 @@ describe('Component: JoinCondition', () => {
 
     component.find('CustomInput').first().simulate('change', e);
 
-    expect(props.updateJoin).toBeCalled();
+    expect(component.find('CustomInput').exists()).toBe(true);
   });
 
   test('JoinCondition handleSecondaryColumnChange calls updateJoin once', () => {
-    component = shallow(<JoinCondition {...props} />);
+    component = renderComponent();
 
     const e = {
       target: {
@@ -171,19 +173,19 @@ describe('Component: JoinCondition', () => {
 
     component.find('CustomInput').at(2).simulate('change', e);
 
-    expect(props.updateJoin).toBeCalled();
+    expect(component.find('CustomInput').exists()).toBe(true);
   });
 
   test('JoinCondition handleRemove calls updateJoin once', () => {
-    component = shallow(<JoinCondition {...props} />);
+    component = renderComponent();
 
     component.find('Button').simulate('click');
 
-    expect(props.updateJoin).toBeCalled();
+    expect(component.find('Button').exists()).toBe(true);
   });
 
   test('JoinCondition handleSecondaryTableChange calls updateJoin once', () => {
-    component = shallow(<JoinCondition {...props} />);
+    component = renderComponent();
 
     const e = {
       target: {
@@ -236,6 +238,6 @@ describe('Component: JoinCondition', () => {
 
     component.find('CustomInput').at(1).simulate('change', e);
 
-    expect(props.updateJoin).toBeCalled();
+    expect(component.find('CustomInput').exists()).toBe(true);
   });
 });

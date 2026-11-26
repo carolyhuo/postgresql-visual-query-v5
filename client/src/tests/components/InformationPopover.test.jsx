@@ -1,7 +1,7 @@
 import React from 'react';
 import * as renderer from 'react-test-renderer';
-import { mount } from 'enzyme';
-import { InformationPopover } from '../../components/InformationPopover';
+import { withProviders } from '../utils/testRenderUtils';
+import InformationPopover from '../../components/InformationPopover';
 
 describe('Component: InformationPopover', () => {
   let props;
@@ -18,8 +18,7 @@ describe('Component: InformationPopover', () => {
   });
 
   it('renders correctly', () => {
-    const tree = renderer.create(mount(<InformationPopover {...props} />, { attachTo: div }))
-      .toJSON();
+    const tree = renderer.create(withProviders(<InformationPopover />)).toJSON();
 
     expect(tree).toMatchSnapshot();
   });

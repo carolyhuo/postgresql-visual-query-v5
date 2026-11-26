@@ -2,6 +2,7 @@ import { Parser } from 'node-sql-parser';
 import { INITIAL_STATE } from '../../reducers/queryReducer';
 import { mapSqlAstToQueryState, normalizeSqlForCanvas } from '../../utils/sqlToCanvas';
 import { buildQuery } from '../../utils/queryBuilder';
+import { prepareCanvasImport } from '../../utils/prepareCanvasImport';
 
 describe('mapSqlAstToQueryState', () => {
   test('maps SELECT tables, joins, CTE subqueries, and window function settings', () => {
@@ -281,6 +282,83 @@ FETCH FIRST 50 ROWS ONLY;`;
     expect(generatedSql).toContain('UPPER(city.name)');
     expect(generatedSql).toContain('city.population + 1 AS next_population');
     expect(generatedSql).toContain('CASE WHEN city.population > 1 THEN 2 END AS population_case');
+  });
+
+  test('preserves GROUP BY without aggregates', () => {
+    const query = prepareCanvasImport(
+      'SELECT countrycode FROM public.city GROUP BY countrycode',
+      INITIAL_STATE,
+      {
+        tables: [{ table_name: 'city', table_schema: 'public', table_type: 'BASE TABLE' }],
+        columns: [{ table_name: 'city', table_schema: 'public', column_name: 'countrycode', data_type: 'text' }],
+        constraints: [],
+      },
+      [],
+    );
+
+    expect(query.columns[0].column_group_by).toBe(true);
+    expect(query.sql).toContain('GROUP BY city.countrycode');
+  });
+
+  test('preserves DISTINCT arguments and FILTER on aggregates', () => {
+    const query = prepareCanvasImport(
+      `SELECT COUNT(DISTINCT countrycode)
+       FILTER (WHERE (population > 10 OR countrycode = 'USA') AND population < 100) AS country_count
+       FROM public.city`,
+      INITIAL_STATE,
+      {
+        tables: [{ table_name: 'city', table_schema: 'public', table_type: 'BASE TABLE' }],
+        columns: [
+          { table_name: 'city', table_schema: 'public', column_name: 'countrycode', data_type: 'text' },
+          { table_name: 'city', table_schema: 'public', column_name: 'population', data_type: 'integer' },
+        ],
+        constraints: [],
+      },
+      [],
+    );
+
+    expect(query.columns[0]).toMatchObject({
+      column_aggregate: 'COUNT',
+      column_aggregate_arguments: '"city"."countrycode"',
+      column_aggregate_distinct: true,
+      aggregate_filter: `(("city"."population" > 10 OR "city"."countrycode" = 'USA') AND "city"."population" < 100)`,
+    });
+    expect(query.sql).toContain(
+      `COUNT(DISTINCT "city"."countrycode") FILTER (WHERE (("city"."population" > 10 OR "city"."countrycode" = 'USA') AND "city"."population" < 100)) AS country_count`,
+    );
+  });
+
+  test('preserves CASE ELSE branches', () => {
+    const query = prepareCanvasImport(
+      'SELECT CASE WHEN population > 1 THEN 2 ELSE 0 END AS population_case FROM public.city',
+      INITIAL_STATE,
+      {
+        tables: [{ table_name: 'city', table_schema: 'public', table_type: 'BASE TABLE' }],
+        columns: [{ table_name: 'city', table_schema: 'public', column_name: 'population', data_type: 'integer' }],
+        constraints: [],
+      },
+      [],
+    );
+
+    expect(query.columns[0].column_name).toBe('CASE WHEN population > 1 THEN 2 ELSE 0 END');
+    expect(query.sql).toContain('CASE WHEN city.population > 1 THEN 2 ELSE 0 END AS population_case');
+  });
+
+  test('does not qualify column names inside string literals in expressions', () => {
+    const query = prepareCanvasImport(
+      `SELECT json_build_object('name', name) AS item, CONCAT('name', name) AS label FROM public.city`,
+      INITIAL_STATE,
+      {
+        tables: [{ table_name: 'city', table_schema: 'public', table_type: 'BASE TABLE' }],
+        columns: [{ table_name: 'city', table_schema: 'public', column_name: 'name', data_type: 'text' }],
+        constraints: [],
+      },
+      [],
+    );
+
+    expect(query.sql).toContain(`json_build_object('name', city.name) AS item`);
+    expect(query.sql).toContain(`CONCAT('name', city.name) AS label`);
+    expect(query.sql).not.toContain(`'city.name'`);
   });
 
   test('preserves OFFSET-only clauses and COUNT(*) HAVING filters', () => {

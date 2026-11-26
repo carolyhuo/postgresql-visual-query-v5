@@ -1,31 +1,32 @@
 import React from 'react';
-import { shallow } from 'enzyme';
-import { DisconnectButton } from '../../components/DisconnectButton';
+import { createTestStore, mountWithProviders } from '../utils/testRenderUtils';
+import DisconnectButton from '../../components/DisconnectButton';
 
 describe('Component: DisconnectButton', () => {
   let component;
-  let props;
+  let store;
 
   beforeEach(() => {
-    props = {
-      disconnect: jest.fn(),
-      connected: true,
-      language: { code: 'eng' },
-      deleteQueries: jest.fn(),
-    };
+    store = createTestStore({ host: { connected: true } });
   });
 
   test('Disconnect button renders with default props', () => {
-    component = shallow(<DisconnectButton {...props} />);
+    component = mountWithProviders(<DisconnectButton />, { store });
 
     expect(component).toMatchSnapshot();
   });
 
-  test('DisconnectButton handleOnClick calls disconnect once', () => {
-    component = shallow(<DisconnectButton {...props} />);
+  test('DisconnectButton dispatches disconnect on click', () => {
+    component = mountWithProviders(<DisconnectButton />, { store });
 
     component.find('Button').simulate('click');
 
-    expect(props.disconnect.mock.calls.length).toBe(1);
+    expect(store.getActions().map(({ type }) => type)).toEqual([
+      'DELETE_QUERY',
+      'DELETE_DATABASE',
+      'DELETE_QUERIES',
+      'DISCONNECT_FROM_DATABASE',
+      'CLOSE_ALL_TABLE_VIEWS',
+    ]);
   });
 });

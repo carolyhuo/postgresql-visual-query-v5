@@ -1,56 +1,21 @@
 import React from 'react';
-import * as renderer from 'react-test-renderer';
-import configureStore from 'redux-mock-store';
-import { shallow } from 'enzyme';
-import thunk from 'redux-thunk';
+import { createTestStore, mountWithProviders } from '../utils/testRenderUtils';
 import { NavBarQueryTab } from '../../components/NavBarQueryTab';
 
 describe('Component: NavBarQueryTab', () => {
-  let props;
-  let mockStore;
-  let component;
+  test('activates the selected query from the tab', () => {
+    const queryTabContent = { id: 3, queryName: 'Query 3' };
+    const store = createTestStore();
+    const component = mountWithProviders(
+      <NavBarQueryTab queryTabContent={queryTabContent} queryName="Query 3" active={false} />,
+      { store },
+    );
 
-  beforeEach(() => {
-    props = {
-      queryTabContent: {
-        id: 3,
-        queryName: 'Query 3',
-      },
-      activeQuery: {
-        id: 1,
-        queryName: 'Query 1',
-      },
-      queries: [
-        {
-          id: 1,
-          queryName: 'Query 1',
-        },
-        {
-          id: 2,
-          queryName: 'Query 2',
-        },
-      ],
-      setActiveQuery: jest.fn(),
-      updateQueries: jest.fn(),
-    };
+    component.find('Button').first().simulate('click');
 
-    mockStore = configureStore([thunk]);
-  });
-
-  it('renders correctly', () => {
-    const tree = renderer.create(<NavBarQueryTab {...props} />).toJSON();
-
-    expect(tree).toMatchSnapshot();
-  });
-
-  test('NavBarQueryTab handleClick should set new active query and update queries', () => {
-    component = shallow(<NavBarQueryTab {...props} store={mockStore()} />);
-
-    component.find('Button').simulate('click', {
-      preventDefault: jest.fn(),
+    expect(store.getActions()).toContainEqual({
+      type: 'SET_ACTIVE_QUERY',
+      payload: queryTabContent,
     });
-
-    expect(props.setActiveQuery).toBeCalled();
-    expect(props.updateQueries).toBeCalled();
   });
 });

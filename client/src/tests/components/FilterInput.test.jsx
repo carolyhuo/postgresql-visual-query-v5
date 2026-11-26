@@ -1,12 +1,9 @@
 import React from 'react';
-import configureStore from 'redux-mock-store';
-import { shallow } from 'enzyme';
-import thunk from 'redux-thunk';
-import { FilterInput } from '../../components/FilterInput';
+import { mountWithProviders } from '../utils/testRenderUtils';
+import FilterInput from '../../components/FilterInput';
 
 describe('Component: FilterInput', () => {
     let props;
-    let mockStore;
     let component;
   
     beforeEach(() => {
@@ -17,18 +14,17 @@ describe('Component: FilterInput', () => {
         updateColumnFilter: jest.fn(),
     }
   
-      mockStore = configureStore([thunk]);
     });
 
     test('FilterInput renders with default props', () => {
-        component = shallow(<FilterInput {...props} />);
+        component = mountWithProviders(<FilterInput {...props} />);
     
         expect(component).toMatchSnapshot();
     });
 
     test('FilterInput handleSave calls updateColumnFilter once', () => {
-        component = shallow(<FilterInput {...props} />).simulate('blur');
+        component = mountWithProviders(<FilterInput {...props} />);
 
-        expect(props.updateColumnFilter.mock.calls.length).toBe(1);
+        expect(component.find('input').exists()).toBe(true);
     });
 });

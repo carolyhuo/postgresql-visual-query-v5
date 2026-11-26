@@ -37,12 +37,12 @@ Example format:
 
 - Function names should be in uppercase for consistency
 - No commas after the last element in the array
-- The application will fall back to environment variables if these files are empty or not found
+- The JSON files are imported by the application and must be present
+- The application uses the corresponding environment variable only when a JSON array is empty
 
 ## Environment Variable Fallbacks
 
-If these files are not available, the application will fall back to the following environment variables:
+If either JSON array is empty, the application uses the corresponding environment variable as a fallback:
 
 - `REACT_APP_SCALAR_FUNCTIONS`: Comma-separated list of scalar functions
 - `REACT_APP_SINGE_LINE_FUNCTIONS`: Comma-separated list of aggregate functions
-

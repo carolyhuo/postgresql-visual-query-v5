@@ -1,5 +1,6 @@
 import React from 'react';
 import * as renderer from 'react-test-renderer';
+import { withProviders } from '../utils/testRenderUtils';
 import { QueryPage } from '../../routes/QueryPage';
 
 jest.mock('../../components/LanguageSwitcher', () => () => 'LanguageSwitcher');
@@ -20,7 +21,12 @@ describe('Route: QueryPage', () => {
   let component;
 
   it('QueryPage renders with default props', () => {
-    component = renderer.create(<QueryPage language={{ code: 'eng' }} tables={[]} queryValid queries={[]} />)
+    component = renderer
+      .create(
+        withProviders(<QueryPage language={{ code: 'eng' }} tables={[]} queryValid queries={[]} />, {
+          initialState: { settings: { language: { code: 'eng' } } },
+        }),
+      )
       .toJSON();
 
     expect(component).toMatchSnapshot();

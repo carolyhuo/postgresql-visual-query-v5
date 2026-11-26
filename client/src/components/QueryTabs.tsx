@@ -1,5 +1,5 @@
-import React, { useEffect, useState } from 'react';
-import { Col, Container, Nav, NavItem, NavLink, Row, TabContent, TabPane, UncontrolledTooltip } from 'reactstrap';
+import React, { useState } from 'react';
+import { Col, Container, Nav, NavItem, NavLink, Row, TabContent, TabPane } from 'reactstrap';
 import { useAppSelector } from '../hooks';
 import UsingList from './UsingList';
 import { translations } from '../utils/translations';
@@ -11,17 +11,10 @@ import { QueryCreationTable } from './QueryCreationTable';
 
 export const QueryTabs: React.FC = () => {
   const [activeTab, setActiveTab] = useState('1');
-  const { language, queryType, hasCtes } = useAppSelector((state) => ({
+  const { language, queryType } = useAppSelector((state) => ({
     language: state.settings.language,
     queryType: state.query.queryType,
-    hasCtes: Boolean(state.query.ctes && state.query.ctes.length > 0),
   }));
-
-  useEffect(() => {
-    if (hasCtes && activeTab === '3') {
-      setActiveTab('1');
-    }
-  }, [activeTab, hasCtes]);
 
   return (
     <div>
@@ -42,39 +35,16 @@ export const QueryTabs: React.FC = () => {
             </NavLink>
           </NavItem>
           <NavItem>
-            <span
-              id="set-operations-tab-tooltip-target"
-              style={{ display: 'inline-flex' }}
+            <NavLink
+              tag="button"
+              type="button"
+              role="tab"
+              className={activeTab === '3' ? 'active' : ''}
+              aria-selected={activeTab === '3'}
+              onClick={() => setActiveTab('3')}
             >
-              <NavLink
-                tag="button"
-                type="button"
-                role="tab"
-                className={activeTab === '3' ? 'active' : ''}
-                disabled={hasCtes}
-                aria-disabled={hasCtes}
-                aria-selected={activeTab === '3'}
-                style={hasCtes ? { opacity: 0.5, cursor: 'not-allowed' } : undefined}
-                onClick={() => {
-                  if (!hasCtes) {
-                    setActiveTab('3');
-                  }
-                }}
-              >
-                {translations[language.code].queryBuilder.setsH}
-              </NavLink>
-            </span>
-            {hasCtes && (
-              <UncontrolledTooltip
-                placement="top"
-                target="set-operations-tab-tooltip-target"
-                delay={{ show: 0, hide: 0 }}
-              >
-                {language.code === 'est'
-                  ? 'Hulgatehted (UNION, INTERSECT, EXCEPT) on välja lülitatud, kui päringus kasutatakse CTE-sid.'
-                  : 'Set operations (UNION, INTERSECT, EXCEPT) are disabled when CTEs are used in the query.'}
-              </UncontrolledTooltip>
-            )}
+              {translations[language.code].queryBuilder.setsH}
+            </NavLink>
           </NavItem>
         </Nav>
       )}

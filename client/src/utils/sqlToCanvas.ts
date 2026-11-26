@@ -1,4 +1,4 @@
-import { AST, Select } from 'node-sql-parser';
+import { AST, Parser, Select } from 'node-sql-parser';
 import { DatabaseColumnType, DatabaseConstraintType, DatabaseTableType } from '../types/databaseTypes';
 import { CTEType, JoinConditionType, JoinType, QueryColumnType, QueryTableType, QueryType } from '../types/queryTypes';
 import { createEmptyColumn } from './columnUtils';
@@ -15,6 +15,9 @@ type AstRecord = Record<string, unknown>;
 const isRecord = (value: unknown): value is AstRecord => typeof value === 'object' && value !== null;
 const readRecord = (value: unknown): AstRecord | null => (isRecord(value) ? value : null);
 const readString = (value: unknown): string => (typeof value === 'string' ? value : '');
+const expressionParser = new Parser();
+const postgres = { database: 'Postgresql' };
+const readNullsPosition = (value: unknown) => readString(value).toUpperCase().replace(/^NULLS\s+/, '');
 const quoteIdentifier = (value: string) => `"${value.replace(/"/g, '""')}"`;
 
 const readColumnName = (value: unknown): string => {
@@ -52,9 +55,16 @@ const renderExpression = (value: unknown, tables: QueryTableType[]): string => {
     return '';
   }
 
+  if (isSelectAst(expression.ast)) return `(${expressionParser.sqlify(expression.ast, postgres)})`;
+
   switch (expression.type) {
     case 'column_ref':
+      if (tables.length && readColumnReference(expression)?.table) return sqlForColumnReference(expression, tables);
       return readColumnName(expression.column);
+    case 'canvas_sql':
+      return readString(expression.sql);
+    case 'cast':
+      return expressionParser.exprToSQL(expression, postgres);
     case 'star':
       return '*';
     case 'number':
@@ -68,6 +78,7 @@ const renderExpression = (value: unknown, tables: QueryTableType[]): string => {
       return expression.value ? 'TRUE' : 'FALSE';
     case 'expr_list': {
       const values = Array.isArray(expression.value) ? expression.value : [];
+      if (values.length === 1 && isSelectAst(readRecord(values[0])?.ast)) return renderExpression(values[0], tables);
       return `(${values.map((item) => renderExpression(item, tables)).join(', ')})`;
     }
     case 'binary_expr':
@@ -78,12 +89,20 @@ const renderExpression = (value: unknown, tables: QueryTableType[]): string => {
     case 'unary_expr':
       return `${readString(expression.operator)}${renderExpression(expression.expr, tables)}`;
     case 'aggr_func':
+    case 'window_func':
     case 'function': {
       const args = readRecord(expression.args);
       const argumentExpressions =
         args?.type === 'expr_list' && Array.isArray(args.value) ? args.value : args?.expr ? [args.expr] : [];
       const functionName = readFunctionName(expression);
-      return `${functionName}(${argumentExpressions.map((argument) => renderExpression(argument, tables)).join(', ')})`;
+      if (['EXISTS', 'NOT'].includes(functionName.toUpperCase())) {
+        return expressionParser.exprToSQL({ ...expression, parentheses: false }, postgres);
+      }
+      const distinct = args?.distinct ? `${readString(args.distinct)} ` : '';
+      const filter = readRecord(expression.filter);
+      const filterWhere = filter?.where ? ` FILTER (WHERE ${renderFilterPredicate(filter.where, tables)})` : '';
+      const over = expression.over ? renderNestedWindow(expression, tables) : '';
+      return `${functionName}(${distinct}${renderFunctionArguments(argumentExpressions, args, tables, false)})${filterWhere}${over}`;
     }
     case 'case': {
       const parts = ['CASE'];
@@ -93,13 +112,16 @@ const renderExpression = (value: unknown, tables: QueryTableType[]): string => {
         const clause = readRecord(clauseValue);
         if (clause?.type === 'when') {
           parts.push(`WHEN ${renderExpression(clause.cond, tables)} THEN ${renderExpression(clause.result, tables)}`);
+        } else if (clause?.type === 'else') {
+          parts.push(`ELSE ${renderExpression(clause.result, tables)}`);
+        } else {
+          throw new Error('This CASE expression contains an unsupported clause.');
         }
       });
-      if (expression.else) parts.push(`ELSE ${renderExpression(expression.else, tables)}`);
       return `${parts.join(' ')} END`;
     }
     default:
-      return '';
+      throw new Error(`The ${readString(expression.type) || 'unknown'} expression is not supported for canvas import.`);
   }
 };
 
@@ -120,6 +142,7 @@ const sqlForColumnReference = (value: unknown, tables: QueryTableType[]): string
   if (!reference) {
     return '';
   }
+  if (reference.column === '*') return reference.table ? `${quoteIdentifier(reference.table)}.*` : '*';
   const matches = reference.table
     ? tables.filter((item) => (item.table_alias || item.table_name) === reference.table)
     : tables.filter((item) => item.columns.some((column) => column.column_name === reference.column));
@@ -153,6 +176,111 @@ const resolveWindowSpecification = (expression: AstRecord | null, windows: Map<s
     throw new Error('Window inheritance is not supported for canvas import.');
   }
   return specification;
+};
+
+const renderOrderExpression = (entry: unknown, tables: QueryTableType[]): string => {
+  const item = readRecord(entry);
+  const direction = readString(item?.type).toUpperCase() || 'ASC';
+  const nulls = readNullsPosition(item?.nulls);
+  if (!['ASC', 'DESC'].includes(direction) || (nulls && !['FIRST', 'LAST'].includes(nulls))) {
+    throw new Error('Unsupported sort direction or NULLS position.');
+  }
+  const order = (tables.length ? sqlForColumnReference(item?.expr, tables) : '') || renderExpression(item?.expr, tables);
+  const using = readString(item?.canvasUsing);
+  return `${order} ${using ? `USING ${using}` : direction}${nulls ? ` NULLS ${nulls}` : ''}`;
+};
+
+const renderFunctionArguments = (
+  argumentsList: unknown[], args: AstRecord | null, tables: QueryTableType[], qualify: boolean,
+) => {
+  const render = (value: unknown) => qualify ? formatSqlOperand(value, tables) : renderExpression(value, tables);
+  const values = argumentsList.map(render);
+  const separator = readRecord(args?.separator);
+  if (separator) {
+    if (separator.symbol !== ',' || !separator.delimiter) throw new Error('Unsupported aggregate separator.');
+    values.push(render(separator.delimiter));
+  }
+  const orderBy = Array.isArray(args?.orderby) && args ? args.orderby : [];
+  return values.join(', ') + (orderBy.length ? ` ORDER BY ${orderBy.map((key) => renderOrderExpression(key, tables)).join(', ')}` : '');
+};
+
+const renderWindowFrame = (specification: AstRecord | null): string => {
+  const literal = readString(specification?.canvasFrame);
+  if (literal) return literal;
+  const frame = readRecord(specification?.window_frame_clause);
+  if (!frame) return '';
+  if (readString(frame.operator).toUpperCase() === 'BETWEEN') {
+    const unit = readString(readRecord(frame.left)?.value).toUpperCase();
+    const bounds = readRecord(frame.right)?.value;
+    if (['ROWS', 'RANGE', 'GROUPS'].includes(unit) && Array.isArray(bounds) && bounds.length === 2) {
+      return `${unit} BETWEEN ${bounds.map((bound) => readString(readRecord(bound)?.value).toUpperCase()).join(' AND ')}`;
+    }
+  }
+  if (readString(frame.type).toLowerCase() === 'rows' && readRecord(frame.expr)?.value) {
+    return `ROWS ${readString(readRecord(frame.expr)?.value).toUpperCase()}`;
+  }
+  throw new Error('This window frame is not supported for canvas import.');
+};
+
+const renderWindowFields = (specification: AstRecord | null, tables: QueryTableType[]) => {
+  const partition = Array.isArray(specification?.partitionby) && specification ? specification.partitionby : [];
+  const order = Array.isArray(specification?.orderby) && specification ? specification.orderby : [];
+  const partitions = partition.flatMap((entry) => {
+    const value = readRecord(entry)?.expr;
+    return (Array.isArray(value) ? value : [value]).map((item) =>
+      (tables.length ? sqlForColumnReference(item, tables) : '') || renderExpression(item, tables),
+    );
+  });
+  return {
+    partition: partitions.join(', '),
+    order: order.map((entry) => renderOrderExpression(entry, tables)).join(', '),
+    frame: renderWindowFrame(specification),
+  };
+};
+
+const renderNestedWindow = (expression: AstRecord, tables: QueryTableType[]): string => {
+  const { partition, order, frame } = renderWindowFields(resolveWindowSpecification(expression, new Map()), tables);
+  const clauses = [partition && `PARTITION BY ${partition}`, order && `ORDER BY ${order}`, frame];
+  return ` OVER (${clauses.filter(Boolean).join(' ')})`;
+};
+
+const logicOperator = (node: AstRecord): 'AND' | 'OR' | '' => {
+  const operator = readString(node.operator).toUpperCase();
+  return node.type === 'binary_expr' && (operator === 'AND' || operator === 'OR') ? operator : '';
+};
+
+// The parser groups unparenthesized AND and OR from left to right. Recover
+// PostgreSQL precedence before distributing the expression into canvas rows.
+const logicalTerms = (node: AstRecord): (AstRecord | 'AND' | 'OR')[] => {
+  const operator = logicOperator(node);
+  const terms = (value: unknown): (AstRecord | 'AND' | 'OR')[] => {
+    const child = readRecord(value);
+    if (!child) throw new Error('The WHERE clause contains an unsupported condition.');
+    return child.parentheses ? [child] : logicalTerms(child);
+  };
+  return operator ? [...terms(node.left), operator, ...terms(node.right)] : [node];
+};
+
+const toDisjunctiveRows = (node: unknown): AstRecord[][] => {
+  const condition = readRecord(node);
+  if (!condition || (condition.type !== 'binary_expr' &&
+      !['NOT', 'EXISTS'].includes(readFunctionName(condition).toUpperCase()))) {
+    throw new Error('This WHERE expression cannot be mapped to an editable filter.');
+  }
+  if (!logicOperator(condition)) return [[condition]];
+
+  const rows: AstRecord[][] = [];
+  let conjunction: AstRecord[][] = [[]];
+  logicalTerms(condition).forEach((term) => {
+    if (term === 'OR') {
+      rows.push(...conjunction);
+      conjunction = [[]];
+    } else if (term !== 'AND') {
+      const alternatives = toDisjunctiveRows(term);
+      conjunction = conjunction.flatMap((left) => alternatives.map((right) => [...left, ...right]));
+    }
+  });
+  return [...rows, ...conjunction];
 };
 
 const formatSqlOperand = (value: unknown, tables: QueryTableType[]): string => {
@@ -195,12 +323,27 @@ const formatSqlOperand = (value: unknown, tables: QueryTableType[]): string => {
   throw new Error(`The WHERE clause contains an unsupported ${readString(expression.type) || 'value'} expression.`);
 };
 
+const renderFilterPredicate = (value: unknown, tables: QueryTableType[]): string => {
+  const expression = unwrapExpression(value);
+  if (expression?.type === 'binary_expr') {
+    const operator = readString(expression.operator).toUpperCase();
+    if (operator === 'AND' || operator === 'OR') {
+      return `(${renderFilterPredicate(expression.left, tables)} ${operator} ${renderFilterPredicate(
+        expression.right,
+        tables,
+      )})`;
+    }
+  }
+  return formatSqlOperand(value, tables);
+};
+
 const applyWhereConditions = (
   where: unknown,
   columns: QueryColumnType[],
   tables: QueryTableType[],
   metadata: SqlCanvasMetadata,
   isHaving = false,
+  mergedColumns: ReadonlySet<string> = new Set(),
 ): QueryColumnType[] => {
   if (!where) {
     return columns;
@@ -208,6 +351,22 @@ const applyWhereConditions = (
 
   const result = [...columns];
   const applyCondition = (condition: AstRecord, rowIndex: number) => {
+    if (condition.type !== 'binary_expr') {
+      const label = isHaving ? 'HAVING' : 'WHERE';
+      let predicate = result.find((column) => column.fullPredicate && Boolean(column.filter_as_having) === isHaving);
+      if (!predicate) {
+        predicate = createEmptyColumn({
+          id: result.length + 1, column_name: label, column_name_original: label,
+          display_in_query: false, fullPredicate: true, filter_as_having: isHaving,
+        });
+        result.push(predicate);
+      }
+      const sql = renderExpression(condition, tables);
+      const existing = predicate.column_conditions[rowIndex];
+      predicate.column_conditions = [...predicate.column_conditions];
+      predicate.column_conditions[rowIndex] = existing ? `(${existing}) AND (${sql})` : sql;
+      return;
+    }
     const leftExpression = unwrapExpression(condition.left);
     const aggregateName = isHaving ? readString(leftExpression?.name).toUpperCase() : '';
     const aggregateArgs = readRecord(leftExpression?.args);
@@ -233,6 +392,9 @@ const applyWhereConditions = (
 
     if (!target) {
       target = mapSelectExpression(condition.left, null, tables, result.length + 1, metadata);
+      if (leftReference && !leftReference.table && mergedColumns.has(leftReference.column)) {
+        target.unqualifiedProjection = true;
+      }
       target.display_in_query = false;
       if (isHaving && aggregateName && target.column_aggregate === '') {
         target.column_aggregate = aggregateName;
@@ -241,30 +403,14 @@ const applyWhereConditions = (
     }
 
     const operator = readString(condition.operator).toUpperCase();
-    const operand = formatSqlOperand(condition.right, tables);
+    const bounds = readRecord(condition.right)?.value;
+    const operand = ['BETWEEN', 'NOT BETWEEN'].includes(operator) && Array.isArray(bounds) && bounds.length === 2
+      ? bounds.map((bound) => formatSqlOperand(bound, tables)).join(' AND ')
+      : formatSqlOperand(condition.right, tables);
     const conditionText = `${operator} ${operand}`;
     target.column_conditions = [...target.column_conditions];
     const existing = target.column_conditions[rowIndex];
     target.column_conditions[rowIndex] = existing ? `${existing} AND ${conditionText}` : conditionText;
-  };
-
-  const toDisjunctiveRows = (node: unknown): AstRecord[][] => {
-    const condition = readRecord(node);
-    if (!condition) {
-      throw new Error('The WHERE clause contains an unsupported condition.');
-    }
-    const operator = readString(condition.operator).toUpperCase();
-    if (condition.type === 'binary_expr' && (operator === 'AND' || operator === 'OR')) {
-      const leftRows = toDisjunctiveRows(condition.left);
-      const rightRows = toDisjunctiveRows(condition.right);
-      return operator === 'OR'
-        ? [...leftRows, ...rightRows]
-        : leftRows.flatMap((leftRow) => rightRows.map((rightRow) => [...leftRow, ...rightRow]));
-    }
-    if (condition.type !== 'binary_expr') {
-      throw new Error('Only binary WHERE conditions can be mapped to the canvas.');
-    }
-    return [[condition]];
   };
 
   toDisjunctiveRows(where).forEach((row, rowIndex) => row.forEach((condition) => applyCondition(condition, rowIndex)));
@@ -298,6 +444,7 @@ const mapSelectExpression = (
   const args = readRecord(expression?.args);
   const argumentExpressions =
     args?.type === 'expr_list' && Array.isArray(args.value) ? args.value : args?.expr ? [args.expr] : [];
+  const aggregateFilter = readRecord(expression?.filter);
   const argumentReference = readColumnReference(argumentExpressions[0]);
   const directReference = readColumnReference(expression);
   const reference = directReference || argumentReference;
@@ -310,13 +457,12 @@ const mapSelectExpression = (
     argumentExpressions[0] &&
     readRecord(unwrapExpression(argumentExpressions[0]))?.type === 'star';
   const rawExpression =
-    aggregateStar ||
-    expressionType === 'function' ||
-    expressionType === 'binary_expr' ||
-    expressionType === 'unary_expr' ||
-    expressionType === 'case'
-      ? renderExpression(expressionInput, tables)
-      : '';
+    aggregateStar || (!windowFunction && (
+      ['function', 'binary_expr', 'unary_expr', 'case', 'cast', 'canvas_sql'].includes(expressionType) || isSelectAst(expression?.ast)
+    )) ? renderExpression(expressionInput, tables) : '';
+  if (!windowFunction && !aggregateFunction && !directReference && selectLiteral === undefined && !rawExpression) {
+    throw new Error(`The ${expressionType || 'unknown'} expression is not supported for canvas import.`);
+  }
   const columnName = selectLiteral ?? (rawExpression || reference?.column || '*');
   const table =
     forcedTable ||
@@ -367,56 +513,37 @@ const mapSelectExpression = (
     ordinal_position: databaseColumn?.ordinal_position || 0,
     constraints,
     display_in_query: true,
+    importedExpression: Boolean(rawExpression),
     column_aggregate: aggregateFunction ? functionName : '',
     is_window_function: windowFunction,
+    preserveWindowOutputName: windowFunction && !alias,
     window_function_name: windowFunction ? functionName : '',
   });
   if (selectLiteral !== undefined) mapped.selectLiteral = selectLiteral;
+
+  if (aggregateFunction) {
+    if (args?.distinct && readString(args.distinct).toUpperCase() !== 'DISTINCT') {
+      throw new Error(`${functionName} uses an unsupported aggregate argument modifier.`);
+    }
+    mapped.column_aggregate_arguments = renderFunctionArguments(argumentExpressions, args, tables, true);
+    mapped.column_aggregate_distinct = readString(args?.distinct).toUpperCase() === 'DISTINCT';
+    if (aggregateFilter) {
+      if (!aggregateFilter.where) {
+        throw new Error(`${functionName} has an unsupported aggregate FILTER clause.`);
+      }
+      mapped.aggregate_filter = renderFilterPredicate(aggregateFilter.where, tables);
+    }
+  }
 
   if (windowFunction) {
     mapped.window_function_arguments = argumentExpressions
       .map((argument) => formatSqlOperand(argument, tables))
       .join(', ');
-    const specification = resolveWindowSpecification(expression, namedWindows);
-    const partitionByValue = specification?.partitionby;
-    const orderByValue = specification?.orderby;
-    const partitionBy = Array.isArray(partitionByValue) ? partitionByValue : [];
-    const orderBy = Array.isArray(orderByValue) ? orderByValue : [];
-    const frameClause = readRecord(specification?.window_frame_clause);
-    if (readString(frameClause?.operator).toUpperCase() === 'BETWEEN') {
-      const frameUnit = readString(readRecord(frameClause?.left)?.value).toUpperCase();
-      const frameBounds = readRecord(frameClause?.right);
-      const frameBoundsValue = frameBounds?.value;
-      const bounds = Array.isArray(frameBoundsValue) ? frameBoundsValue : [];
-      const formattedBounds = bounds.map((bound) => readString(readRecord(bound)?.value).toUpperCase());
-      if (['ROWS', 'RANGE'].includes(frameUnit) && formattedBounds.length === 2 && formattedBounds.every(Boolean)) {
-        mapped.window_frame = `${frameUnit} BETWEEN ${formattedBounds.join(' AND ')}`;
-      }
-    }
-    if (frameClause && !mapped.window_frame) {
-      throw new Error('This window frame is not supported for canvas import.');
-    }
-    mapped.window_partition_by = partitionBy
-      .map((partition) => {
-        const record = readRecord(partition);
-        const expressions = record?.expr;
-        const exprs = Array.isArray(expressions) ? expressions : expressions ? [expressions] : [];
-        const references = exprs.map((item) => sqlForColumnReference(item, tables));
-        if (!references.length || references.some((item) => !item)) {
-          throw new Error('Only column references are supported in window PARTITION BY.');
-        }
-        return references.join(', ');
-      })
-      .filter(Boolean)
-      .join(', ');
-    const firstOrder = readRecord(orderBy[0]);
-    const orderReference = sqlForColumnReference(firstOrder?.expr, tables);
-    const orderDirection = readString(firstOrder?.type).toUpperCase();
-    if (orderBy.length > 1 || firstOrder?.nulls ||
-        (orderBy.length && (!orderReference || (orderDirection && !['ASC', 'DESC'].includes(orderDirection))))) {
-      throw new Error('Only one window ORDER BY column without NULLS or USING is supported for canvas import.');
-    }
-    mapped.window_order_by = orderReference ? `${orderReference} ${orderDirection || 'ASC'}` : '';
+    const fields = renderWindowFields(resolveWindowSpecification(expression, namedWindows), tables);
+    mapped.window_partition_by = fields.partition;
+    mapped.window_order_by = fields.order;
+    mapped.window_frame = fields.frame;
+    if (aggregateFilter?.where) mapped.aggregate_filter = renderFilterPredicate(aggregateFilter.where, tables);
   }
 
   return mapped;
@@ -432,31 +559,45 @@ const parserSplitCrossJoin = (sources: (AstRecord | null)[], index: number): boo
 };
 
 const mapFromTables = (
-  select: Select,
+  from: unknown,
   metadata: SqlCanvasMetadata,
   knownCtes: CTEType[],
+  quotedIdentifiers: ReadonlySet<string>,
+  mapDerived: (select: Select, alias: string) => QueryType,
 ): { tables: QueryTableType[]; joins: JoinType[] } => {
-  const fromItems = Array.isArray(select.from) ? select.from : select.from ? [select.from] : [];
+  const fromItems = Array.isArray(from) ? from : from ? [from] : [];
   const sources = fromItems.map(readRecord);
   const tables: QueryTableType[] = [];
   const joins: JoinType[] = [];
 
   fromItems.forEach((item, index) => {
     const fromRecord = readRecord(item);
-    const tableName = readString(fromRecord?.table);
+    const nestedSelect = readRecord(fromRecord?.expr)?.ast;
+    const derivedAlias = readString(fromRecord?.as);
+    const derived = isSelectAst(nestedSelect) && derivedAlias && fromItems.length === 1
+      ? mapDerived(nestedSelect, derivedAlias)
+      : undefined;
+    const tableName = readString(fromRecord?.table) || (derived ? derivedAlias : '');
     if (!tableName) {
-      return;
+      throw new Error('This FROM source cannot be shown as a table on the canvas.');
     }
     const tableSchema = readString(fromRecord?.db);
-    const alias = parserSplitCrossJoin(sources, index + 1) ? '' : readString(fromRecord?.as);
+    const sourceAlias = parserSplitCrossJoin(sources, index + 1) ? '' : readString(fromRecord?.as);
+    // The parser stores a FROM column-alias list in the flat alias string.
+    const aliasList = !quotedIdentifiers.has(sourceAlias)
+      ? /^([a-z_][\w$]*)\(\s*([a-z_][\w$]*(?:\s*,\s*[a-z_][\w$]*)*)\s*\)$/i.exec(sourceAlias)
+      : null;
+    const alias = aliasList ? aliasList[1].toLowerCase() : sourceAlias;
+    const aliasColumns = aliasList?.[2].split(',').map((name) => name.trim().toLowerCase());
     const cte = tableSchema ? undefined : knownCtes.find((itemCte) => itemCte.name === tableName);
     const databaseTable = metadata.tables.find(
       (databaseItem) =>
         databaseItem.table_name === tableName && (!tableSchema || databaseItem.table_schema === tableSchema),
     );
     const tableId = index + 1;
-    const tableColumns = cte
-      ? createCteTable(cte).columns.map((column, columnIndex) => ({
+    const derivedCte = derived ? { id: derivedAlias, name: derivedAlias, query: derived } : cte;
+    const tableColumns = derivedCte
+      ? createCteTable(derivedCte).columns.map((column, columnIndex) => ({
           ...column,
           id: columnIndex + 1,
           table_id: tableId,
@@ -499,12 +640,26 @@ const mapFromTables = (
                 })),
             }),
           );
+    if (aliasColumns) {
+      if (aliasColumns.length > tableColumns.length) {
+        throw new Error(`Cannot resolve the column aliases of table "${alias}".`);
+      }
+      tableColumns.slice().sort((left, right) => left.ordinal_position - right.ordinal_position)
+        .forEach((column, position) => {
+          if (aliasColumns[position]) {
+            column.column_name = aliasColumns[position];
+            column.column_name_original = aliasColumns[position];
+          }
+        });
+    }
     tables.push({
       id: tableId,
       table_name: tableName,
       table_schema: cte ? '' : tableSchema || databaseTable?.table_schema || '',
-      table_type: cte ? 'CTE' : databaseTable?.table_type || 'BASE TABLE',
+      table_type: derived ? 'SUBQUERY' : cte ? 'CTE' : databaseTable?.table_type || 'BASE TABLE',
+      derivedQuery: derived,
       table_alias: alias,
+      table_alias_columns: aliasColumns,
       selectIndex: index,
       columns: tableColumns,
     });
@@ -514,8 +669,12 @@ const mapFromTables = (
     if (joinType && tables.length > 1) {
       const on = readRecord(fromRecord?.on);
       const using = fromRecord?.using;
-      const usingColumns = Array.isArray(using) ? using.map((column) => readString(readRecord(column)?.value)) : [];
       const [leftTable, rightTable] = tables;
+      const natural = fromRecord?.canvasNatural === true;
+      const usingColumns = natural ? leftTable.columns.map((column) => column.column_name)
+        .filter((name) => rightTable.columns.some((column) => column.column_name === name))
+        : Array.isArray(using) ? using.map((column) => readString(readRecord(column)?.value)) : [];
+      const additional: string[] = [];
       const conditions: JoinConditionType[] = [];
       const appendCondition = (condition: AstRecord | null) => {
         if (!condition) return;
@@ -524,12 +683,20 @@ const mapFromTables = (
           appendCondition(readRecord(condition.right));
           return;
         }
-        if (condition.type !== 'binary_expr' || readString(condition.operator) !== '=') {
-          throw new Error('Only column equality conditions joined by AND are supported in JOIN ON.');
+        const operator = readString(condition.operator);
+        if (condition.type !== 'binary_expr' || !['=', '<>', '!=', '<', '<=', '>', '>='].includes(operator)) {
+          throw new Error('JOIN ON supports comparisons joined by AND.');
         }
         const left = readColumnReference(condition.left);
         const right = readColumnReference(condition.right);
-        if (!left || !right) throw new Error('Both sides of a JOIN ON comparison must be columns.');
+        if (!left || !right) {
+          if ((!left && !right) || !['number', 'single_quote_string', 'bool', 'null'].includes(
+            readString(unwrapExpression(left ? condition.right : condition.left)?.type))) {
+            throw new Error('JOIN ON requires column comparisons or comparisons with a literal.');
+          }
+          additional.push(renderFilterPredicate(condition, tables));
+          return;
+        }
         const leftTable = tables.find((table) => table.table_alias === left.table || table.table_name === left.table);
         const rightTable = tables.find(
           (table) => table.table_alias === right.table || table.table_name === right.table,
@@ -537,14 +704,15 @@ const mapFromTables = (
         if (!leftTable || !rightTable) throw new Error('Cannot identify the tables in JOIN ON.');
         conditions.push({
           id: conditions.length,
+          operator,
           main_column: left.column,
           main_table: leftTable,
           secondary_column: right.column,
           secondary_table: rightTable,
         });
       };
-      if (using) {
-        if (fromItems.length !== 2 || usingColumns.length === 0 || usingColumns.some((name) => !name) ||
+      if (using || natural) {
+        if (fromItems.length !== 2 || (!natural && usingColumns.length === 0) || usingColumns.some((name) => !name) ||
             new Set(usingColumns).size !== usingColumns.length) {
           throw new Error('JOIN USING requires two tables and a supported column list for canvas import.');
         }
@@ -561,6 +729,9 @@ const mapFromTables = (
       } else if (!isCrossJoin) {
         throw new Error('The JOIN is missing a supported ON or USING condition.');
       }
+      if (additional.length && !conditions.length) {
+        throw new Error('JOIN ON requires a column-to-column link on the canvas.');
+      }
       joins.push({
         id: joins.length,
         type: isCrossJoin
@@ -571,7 +742,9 @@ const mapFromTables = (
         color: '#5b8def',
         main_table: conditions[0]?.main_table || (isCrossJoin ? tables[tables.length - 1] : tables[tables.length - 2]),
         conditions,
-        ...(usingColumns.length ? { usingColumns } : {}),
+        ...(usingColumns.length || natural ? { usingColumns } : {}),
+        ...(natural ? { natural: true } : {}),
+        ...(additional.length ? { additionalOn: additional.join(' AND ') } : {}),
       });
     }
   });
@@ -584,11 +757,68 @@ const isSelectAst = (ast: unknown): ast is Select =>
   isRecord(ast) && ast.type === 'select' && Array.isArray(ast.columns);
 
 export const normalizeSqlForCanvas = (sql: string): string => {
-  const normalized = sql.replace(/\bFETCH\s+(?:FIRST|NEXT)\s+(\d+)\s+ROWS?\s+ONLY\b/gi, 'LIMIT $1');
-  if (/\bFETCH\b/i.test(normalized)) {
-    throw new Error('FETCH clauses other than FETCH FIRST/NEXT ... ROWS ONLY are not supported for canvas import.');
+  // The parser drops LIMIT when it follows OFFSET. Normalize FETCH into the
+  // equivalent LIMIT-before-OFFSET form without touching quoted text.
+  return sql.replace(
+    /('(?:[^']|'')*'|"(?:[^"]|"")*"|--[^\n]*|\/\*[\s\S]*?\*\/)|(?:\bOFFSET\s+(\d+)\s+)?\bFETCH\s+(?:FIRST|NEXT)\s+(\d+)\s+ROWS?\s+ONLY\b|\bFETCH\b/gi,
+    (match, quotedOrComment, offset, limit) => {
+      if (quotedOrComment) return match;
+      if (limit !== undefined) return `LIMIT ${limit}${offset !== undefined ? ` OFFSET ${offset}` : ''}`;
+      throw new Error('FETCH clauses other than FETCH FIRST/NEXT ... ROWS ONLY are not supported for canvas import.');
+    },
+  );
+};
+
+const readPagination = (select: Select) => {
+  const limit = readRecord(select.limit);
+  const limitValues = limit && Array.isArray(limit.value) ? limit.value : [];
+  const hasOffsetSeparator = readString(limit?.seperator).toLowerCase() === 'offset';
+  const offsetOnly = hasOffsetSeparator && limitValues.length === 1;
+  const limitExpression = readRecord(offsetOnly ? null : limitValues[0]);
+  const offsetExpression = readRecord(
+    readRecord(readRecord(select)?.offset) || (hasOffsetSeparator ? limitValues[offsetOnly ? 0 : 1] : null),
+  );
+  const unlimited = readString(limitExpression?.value).toUpperCase() === 'ALL';
+  const parsedLimit = limitExpression?.type === 'number' ? Number(limitExpression.value) : null;
+  const parsedOffset = offsetExpression?.type === 'number' ? Number(offsetExpression.value) : 0;
+  if (
+    (limitValues.length > 0 &&
+      !offsetOnly &&
+      !unlimited &&
+      (parsedLimit === null || !Number.isSafeInteger(parsedLimit) || parsedLimit < 0)) ||
+    (offsetExpression && (!Number.isSafeInteger(parsedOffset) || parsedOffset < 0))
+  ) {
+    throw new Error('Only numeric LIMIT and OFFSET values are supported for canvas import.');
   }
-  return normalized;
+  return { limit: parsedLimit, offset: parsedOffset, withTies: Boolean(limit?.canvasWithTies) };
+};
+
+const setOperandKey = '_next';
+
+const findUnparenthesizedSetTail = (select: Select): Select | null => {
+  let tail = select;
+  let next = readRecord(tail)?.[setOperandKey];
+  while (isSelectAst(next)) {
+    tail = next;
+    next = readRecord(tail)?.[setOperandKey];
+  }
+  return readRecord(tail)?.parentheses_symbol ? null : tail;
+};
+
+const renderSetOrder = (item: unknown): string => {
+  const order = readRecord(item);
+  const reference = readColumnReference(order?.expr);
+  const expression = unwrapExpression(order?.expr);
+  if ((!reference || reference.table) && expression?.type !== 'number') {
+    throw new Error('Set operations can only be ordered by an output column name or number.');
+  }
+  const name = reference ? quoteIdentifier(reference.column) : String(expression?.value);
+  const direction = readString(order?.type).toUpperCase() || 'ASC';
+  const nulls = readString(order?.nulls).toUpperCase();
+  if (!['ASC', 'DESC'].includes(direction) || (nulls && !['FIRST', 'LAST'].includes(nulls))) {
+    throw new Error('Unsupported ORDER BY for a set operation.');
+  }
+  return `${name} ${direction}${nulls ? ` NULLS ${nulls}` : ''}`;
 };
 
 const mapSelect = (
@@ -597,53 +827,23 @@ const mapSelect = (
   metadata: SqlCanvasMetadata,
   id: number,
   queryName: string,
-  inheritedCtes: CTEType[] = [],
+  inheritedCtes: CTEType[],
+  quotedIdentifiers: ReadonlySet<string>,
+  setTail: Select | null = null,
+  isSetOperand = false,
 ): QueryType => {
-  const definitions = select.with || [];
-  if (definitions.some((cte) => readRecord(cte)?.recursive === true)) {
-    throw new Error('Recursive CTEs (WITH RECURSIVE) are not supported for canvas import.');
-  }
+  const nextSelect = readRecord(select)?.[setOperandKey];
+  const hasSet = isSelectAst(nextSelect);
+  const compoundTail = hasSet && !isSetOperand ? findUnparenthesizedSetTail(select) : setTail;
+  const parenthesizedSetOperand = (hasSet || isSetOperand) && Boolean(readRecord(select)?.parentheses_symbol);
+  const editableSetResult = hasSet && !isSetOperand && !parenthesizedSetOperand ? compoundTail : null;
 
-  const ctes: CTEType[] = [];
-  definitions.forEach((cte, index) => {
-    const cteName = cte.name.value;
-    const cteStatement = readRecord(cte.stmt);
-    const nestedAstCandidate = cteStatement?.ast;
-    const nestedAst = isSelectAst(nestedAstCandidate) ? nestedAstCandidate : cte.stmt;
-    if (!isSelectAst(nestedAst)) {
-      throw new Error(`The CTE "${cteName}" does not contain a supported SELECT query.`);
-    }
-    const hasWildcard = nestedAst.columns.some(
-      (column) => readColumnReference(readRecord(column)?.expr)?.column === '*',
-    );
-    if (hasWildcard) {
-      const sources = Array.isArray(nestedAst.from) ? nestedAst.from : nestedAst.from ? [nestedAst.from] : [];
-      const unsupportedSource = sources.some((source) => {
-        const record = readRecord(source);
-        return (
-          !readString(record?.table) || Boolean(record?.using) || readString(record?.as).toUpperCase() === 'NATURAL'
-        );
-      });
-      if (unsupportedSource || readRecord(cte)?.columns) {
-        throw new Error(`Cannot resolve wildcard columns in CTE "${cteName}" for this FROM clause or column list.`);
-      }
-    }
-    const nested = mapSelect(nestedAst, template, metadata, -1, cteName, [...ctes, ...inheritedCtes]);
-    const mappedCte = {
-      id: `cte-${index + 1}-${cteName}`,
-      name: cteName,
-      query: nested,
-    };
-    if (hasWildcard) {
-      const { columns } = createCteTable(mappedCte, true);
-      if (new Set(columns.map((column) => column.column_name)).size !== columns.length) {
-        throw new Error(`CTE "${cteName}" has duplicate output column names after expanding its wildcard.`);
-      }
-    }
-    ctes.push(mappedCte);
-  });
+  const { ctes, withRecursive } = mapCteDefinitions(select.with, template, metadata, inheritedCtes, quotedIdentifiers);
   const availableCtes = [...ctes, ...inheritedCtes];
-  const { tables, joins } = mapFromTables(select, metadata, availableCtes);
+  const { tables, joins } = mapFromTables(
+    select.from, metadata, availableCtes, quotedIdentifiers,
+    (source, alias) => mapSelect(source, template, metadata, -1, alias, availableCtes, quotedIdentifiers),
+  );
   const namedWindows = readNamedWindows(select);
   const usingKeys = new Set(joins.flatMap((join) => join.usingColumns || []));
   const isMergedReference = (reference: ReturnType<typeof readColumnReference>) =>
@@ -654,7 +854,7 @@ const mapSelect = (
     return record !== null && Object.values(record).some(hasMergedReference);
   };
   if (usingKeys.size && [
-    select.where, select.having, select.groupby, select.orderby, select.distinct, select.window,
+    select.having, select.groupby, select.orderby, select.distinct, select.window,
   ].some(hasMergedReference)) {
     throw new Error('Merged JOIN USING columns are currently supported only as direct SELECT columns.');
   }
@@ -686,21 +886,16 @@ const mapSelect = (
     .map((column, index) => ({ ...column, id: index + 1 }));
   const columnsBeforeConditions = [...selectedColumns];
   const findExpressionColumn = (expressionInput: unknown): QueryColumnType | undefined => {
-    const expression = unwrapExpression(expressionInput);
     const reference = readColumnReference(expressionInput);
-    const renderedExpression = renderExpression(expressionInput, tables);
-    return columnsBeforeConditions.find((column) => {
-      if (column.column_alias && reference?.column === column.column_alias) return true;
-      if (renderedExpression && column.column_name === renderedExpression) return true;
-      return Boolean(
-        reference &&
-          column.column_name === reference.column &&
-          (!reference.table || column.table_alias === reference.table || column.table_name === reference.table) &&
-          (!readString(expression?.type) ||
-            readString(expression?.type) === 'column_ref' ||
-            column.column_aggregate === readFunctionName(expression).toUpperCase()),
+    if (reference) {
+      const alias = !reference.table && columnsBeforeConditions.find((column) => column.column_alias === reference.column);
+      return alias || columnsBeforeConditions.find((column) =>
+        column.column_name === reference.column &&
+        (!reference.table || column.table_alias === reference.table || column.table_name === reference.table),
       );
-    });
+    }
+    const renderedExpression = renderExpression(expressionInput, tables);
+    return columnsBeforeConditions.find((column) => column.column_name === renderedExpression);
   };
   const ensureExpressionColumn = (expression: unknown): QueryColumnType => {
     const existing = findExpressionColumn(expression);
@@ -710,6 +905,20 @@ const mapSelect = (
     columnsBeforeConditions.push(mapped);
     return mapped;
   };
+
+  const groupBy = readRecord(select.groupby);
+  if (select.groupby) {
+    const groupExpressions = groupBy && Array.isArray(groupBy.columns) ? groupBy.columns : null;
+    if (!groupExpressions?.length) {
+      throw new Error('Only a simple GROUP BY column or expression list is supported for canvas import.');
+    }
+    groupExpressions.forEach((groupExpression) => {
+      const record = readRecord(groupExpression);
+      const expression = record?.expr || groupExpression;
+      const column = ensureExpressionColumn(expression);
+      column.column_group_by = true;
+    });
+  }
 
   const distinct = readRecord(select.distinct);
   const distinctOn = distinct?.type === 'DISTINCT ON' || Array.isArray(distinct?.columns);
@@ -721,48 +930,39 @@ const mapSelect = (
     });
   }
 
-  const orderBy = Array.isArray(select.orderby) ? select.orderby : [];
+  const orderScope = editableSetResult || (select !== compoundTail ? select : null);
+  const rawOrderBy = orderScope?.orderby;
+  const orderBy = Array.isArray(rawOrderBy) ? rawOrderBy : [];
+  if (editableSetResult) orderBy.forEach(renderSetOrder);
   orderBy.forEach((orderItem, orderIndex) => {
     const item = readRecord(orderItem);
     const column = ensureExpressionColumn(item?.expr);
     column.column_order = true;
     column.column_order_dir = readString(item?.type).toUpperCase() !== 'DESC';
     column.column_order_nr = orderIndex + 1;
-    column.column_nulls_position = readString(item?.nulls).toUpperCase();
+    column.column_nulls_position = readNullsPosition(item?.nulls);
   });
 
   const columns = applyWhereConditions(
     select.having,
-    applyWhereConditions(select.where, columnsBeforeConditions, tables, metadata),
+    applyWhereConditions(select.where, columnsBeforeConditions, tables, metadata, false, usingKeys),
     tables,
     metadata,
     true,
   );
-  const limit = readRecord(select.limit);
-  const limitValues = limit && Array.isArray(limit.value) ? limit.value : [];
-  const hasOffsetSeparator = readString(limit?.seperator).toLowerCase() === 'offset';
-  const offsetOnly = hasOffsetSeparator && limitValues.length === 1;
-  const limitExpression = readRecord(offsetOnly ? null : limitValues[0]);
-  const offsetExpression = readRecord(
-    readRecord(readRecord(select)?.offset) || (hasOffsetSeparator ? limitValues[offsetOnly ? 0 : 1] : null),
-  );
-  const parsedLimit = limitExpression?.type === 'number' ? Number(limitExpression.value) : null;
-  const parsedOffset = offsetExpression?.type === 'number' ? Number(offsetExpression.value) : 0;
-  if (
-    (limitValues.length > 0 &&
-      !offsetOnly &&
-      (parsedLimit === null || !Number.isSafeInteger(parsedLimit) || parsedLimit < 0)) ||
-    (offsetExpression && (!Number.isSafeInteger(parsedOffset) || parsedOffset < 0))
-  ) {
-    throw new Error('Only numeric LIMIT and OFFSET values are supported for canvas import.');
-  }
+  const { limit: parsedLimit, offset: parsedOffset, withTies } = select === compoundTail
+    ? { limit: null, offset: 0, withTies: false }
+    : readPagination(editableSetResult || select);
   const query: QueryType = {
     ...template,
     id,
     queryName,
     queryType: 'SELECT',
+    explicitGrouping: Boolean(select.groupby),
+    withRecursive,
     distinct: typeof select.distinct === 'boolean' ? select.distinct : distinctOn || distinct?.type === 'DISTINCT',
     offset: parsedOffset,
+    withTies,
     limit: parsedLimit !== null,
     limitValue: parsedLimit ?? template.limitValue,
     activeTab: 'main',
@@ -774,6 +974,15 @@ const mapSelect = (
     mainQueryBackup: null,
     selectStateBackup: null,
     sets: [],
+    setResult: hasSet ? {
+      ...(parenthesizedSetOperand && compoundTail && !isSetOperand
+        ? readPagination(compoundTail)
+        : { limit: null, offset: 0, withTies: false }),
+      orderBy: parenthesizedSetOperand && compoundTail && !isSetOperand && Array.isArray(compoundTail.orderby)
+        ? compoundTail.orderby.map(renderSetOrder)
+        : [],
+    } : undefined,
+    parenthesizedSetOperand,
     using: [],
     lastTableId: tables.length,
     lastColumnId: columns.length,
@@ -783,7 +992,6 @@ const mapSelect = (
     querying: false,
   };
   const selectRecord = readRecord(select);
-  const nextSelect = Object.entries(selectRecord || {}).find(([key]) => key === '_next')?.[1];
   if (nextSelect) {
     const setOperation = readString(selectRecord?.set_op).toLowerCase().replace(/\s+/g, '');
     const setType = ['union', 'unionall', 'intersect', 'intersectall', 'except', 'exceptall'].includes(setOperation)
@@ -799,10 +1007,195 @@ const mapSelect = (
         type: setType,
         subqueryId: 0,
         subquerySql: 'AST',
-        query: mapSelect(nextSelect as Select, template, metadata, -1, `${queryName} set`, availableCtes),
+        query: mapSelect(nextSelect, template, metadata, -1, `${queryName} set`, availableCtes, quotedIdentifiers, compoundTail, true),
       },
     ];
   }
+  return query;
+};
+
+const containsCteSource = (value: unknown, name: string): boolean => {
+  if (Array.isArray(value)) return value.some((item) => containsCteSource(item, name));
+  const record = readRecord(value);
+  if (!record) return false;
+  const sources = Array.isArray(record.from) ? record.from : [];
+  return sources.some((entry) => {
+    const source = readRecord(entry);
+    return source?.table === name && !source.db;
+  }) || Object.values(record).some((item) => containsCteSource(item, name));
+};
+
+function mapCteDefinitions(
+  value: unknown, template: QueryType, metadata: SqlCanvasMetadata, inheritedCtes: CTEType[],
+  quotedIdentifiers: ReadonlySet<string>,
+) {
+  const definitions = Array.isArray(value) ? value.map(readRecord) : [];
+  const withRecursive = definitions.some((cte) => cte?.recursive === true);
+  const ctes: CTEType[] = [];
+  definitions.forEach((cte, index) => {
+    const name = readString(readRecord(cte?.name)?.value);
+    const statement = readRecord(cte?.stmt);
+    const body = statement?.ast ?? statement;
+    if (!name || !isSelectAst(body)) throw new Error('The CTE "' + name + '" must contain a supported SELECT.');
+    const columnAliases = Array.isArray(cte?.columns)
+      ? cte?.columns.map((column: unknown) => readColumnName(readRecord(column)?.column))
+      : undefined;
+    const materialization = readString(cte?.canvasMaterialization);
+    const search = cte?.canvasSearch as CTEType['search'];
+    const cycle = cte?.canvasCycle as CTEType['cycle'];
+    const recursive = withRecursive && containsCteSource(body, name);
+    const scope = [...ctes, ...inheritedCtes];
+    let recursiveScope = scope;
+    const mapped = {
+      id: 'cte-' + (index + 1) + '-' + name, name, recursive, columnAliases,
+      search, cycle,
+      materialization: materialization === 'MATERIALIZED' || materialization === 'NOT MATERIALIZED'
+        ? materialization : undefined,
+    } as Omit<CTEType, 'query'>;
+    if (recursive) {
+      const operand = readRecord(body)?.[setOperandKey];
+      const operator = readString(readRecord(body)?.set_op).toLowerCase();
+      const anchor = { ...body, [setOperandKey]: undefined, set_op: undefined };
+      if (!['union', 'union all'].includes(operator) || !isSelectAst(operand) ||
+          containsCteSource(anchor, name) || !containsCteSource(operand, name)) {
+        throw new Error('A recursive CTE needs a non-recursive anchor followed by UNION or UNION ALL and a recursive term.');
+      }
+      const anchorQuery = mapSelect(anchor, template, metadata, -1, name, scope, quotedIdentifiers);
+      const provisional = { ...mapped, query: anchorQuery, search: undefined, cycle: undefined };
+      const output = createCteTable(provisional, true);
+      const hasColumn = (column: string) => output.columns.some((candidate) => candidate.column_name === column);
+      if ([...(search?.columns || []), ...(cycle?.columns || [])].some((column) => !hasColumn(column))) {
+        throw new Error('SEARCH and CYCLE must reference an output column from the recursive CTE.');
+      }
+      recursiveScope = [provisional, ...scope];
+    } else if (search || cycle) {
+      throw new Error('SEARCH and CYCLE require a recursive CTE.');
+    }
+    const query = mapSelect(body, template, metadata, -1, name, recursiveScope, quotedIdentifiers);
+    if (recursive || columnAliases ||
+        body.columns.some((column) => readColumnReference(readRecord(column)?.expr)?.column === '*')) {
+      createCteTable({ ...mapped, query }, true);
+    }
+    ctes.push({ ...mapped, query });
+  });
+  return { ctes, withRecursive };
+}
+
+const mutationTypes = ['insert', 'update', 'delete'];
+const mutationLiteral = (value: unknown): string => {
+  const expr = readRecord(value);
+  if (expr?.type === 'default' && readString(expr.value).toUpperCase() === 'DEFAULT') return 'DEFAULT';
+  if (expr && ['number', 'string', 'single_quote_string', 'bool', 'null'].includes(readString(expr.type))) {
+    return renderExpression(expr, []);
+  }
+  throw new Error('Mutation values must be literals, NULL or DEFAULT for canvas import.');
+};
+
+const mapMutation = (ast: AstRecord, template: QueryType, metadata: SqlCanvasMetadata): QueryType => {
+  const type = readString(ast.type);
+  const source = Array.isArray(ast.table) && ast.table.length === 1 ? readRecord(ast.table[0]) : null;
+  if (!source || source.as || ast.with || ast.using || ast.partition || ast.conflict || ast.orderby || ast.limit ||
+      (type === 'update' && ast.from) || (type === 'delete' && (!Array.isArray(ast.from) || ast.from.length !== 1))) {
+    throw new Error('Canvas import supports mutations with one target table and no WITH, FROM or USING sources.');
+  }
+  const tableName = readString(source.table);
+  const { tables } = mapFromTables([source], metadata, [], new Set(), () => {
+    throw new Error('A mutation target must be a table.');
+  });
+  const table = tables[0];
+  if (!table?.columns.length) throw new Error('Cannot resolve mutation target "' + tableName + '".');
+  const query: QueryType = {
+    ...template, queryType: type.toUpperCase(), activeTab: 'main', tables, columns: [],
+    joins: [], ctes: [], sets: [], using: [], where: [], mainQueryBackup: null, selectStateBackup: null,
+    returning: false, fromQuery: false, rows: 1, filterRows: 1, distinct: false, explicitGrouping: false,
+    limit: false, offset: 0, withTies: false, setResult: undefined, parenthesizedSetOperand: false,
+    lastTableId: 1, lastColumnId: 0, sql: '', result: null, error: null, querying: false,
+  };
+  const columnFor = (name: string, qualifier?: string) => {
+    if (qualifier && qualifier !== tableName) throw new Error('All mutation columns must belong to the target table.');
+    const existing = query.columns.find((column) => column.column_name === name);
+    if (existing) return existing;
+    const sourceColumn = table.columns.find((column) => column.column_name === name);
+    if (!sourceColumn) throw new Error('Cannot resolve mutation column "' + name + '".');
+    const column = { ...sourceColumn, id: query.columns.length + 1, display_in_query: true, value_enabled: false };
+    query.columns.push(column);
+    return column;
+  };
+
+  if (type === 'insert') {
+    const rows = readRecord(ast.values)?.values;
+    if (!Array.isArray(ast.columns) || !ast.columns.length || !Array.isArray(rows) || !rows.length) {
+      throw new Error('INSERT requires an explicit column list and VALUES for canvas import.');
+    }
+    const names = ast.columns.map((column) => readString(readRecord(column)?.value));
+    if (new Set(names).size !== names.length) throw new Error('Duplicate INSERT columns cannot be imported.');
+    const values = rows.map((row) => readRecord(row)?.value);
+    if (!values.every((row) => Array.isArray(row) && row.length === names.length)) {
+      throw new Error('Each VALUES row must match the INSERT column list.');
+    }
+    query.rows = values.length;
+    names.forEach((name, index) => {
+      columnFor(name).column_values = values.map((row, id) => {
+        const expr = readRecord((row as unknown[])[index]);
+        const importedSql = mutationLiteral(expr);
+        const value = ['string', 'single_quote_string'].includes(readString(expr?.type))
+          ? readString(expr?.value) : importedSql;
+        return { id, value, importedSql };
+      });
+    });
+  }
+  if (type === 'update') {
+    if (!Array.isArray(ast.set) || !ast.set.length) throw new Error('UPDATE requires SET values for canvas import.');
+    ast.set.forEach((item) => {
+      const ref = readColumnReference(item);
+      if (!ref) throw new Error('UPDATE requires simple column assignments for canvas import.');
+      const column = columnFor(ref.column, ref.table);
+      if (column.value_enabled) throw new Error('Duplicate UPDATE columns cannot be imported.');
+      column.column_value = mutationLiteral(readRecord(item)?.value);
+      column.value_enabled = true;
+    });
+  }
+  if (ast.where) {
+    const rows = toDisjunctiveRows(ast.where);
+    query.filterRows = rows.length;
+    rows.forEach((conditions, id) => conditions.forEach((condition) => {
+      const ref = readColumnReference(condition.left);
+      const operator = readString(condition.operator);
+      if (!ref || !['=', '<>', '!=', '<', '>', '<=', '>=', 'IS', 'IS NOT'].includes(operator)) {
+        throw new Error('Canvas mutation filters require simple comparisons with a column.');
+      }
+      const column = columnFor(ref.column, ref.table);
+      if (column.column_filters.some((item) => item.id === id && item.filter)) {
+        throw new Error('Canvas mutation filters support one comparison per column in each criteria row.');
+      }
+      column.column_filters = column.column_filters.filter((item) => item.id !== id);
+      column.column_filters.push({ id, filter: operator + ' ' + mutationLiteral(condition.right) });
+    }));
+  }
+  const returning = readRecord(ast.returning)?.columns;
+  if (Array.isArray(returning)) {
+    if (returning.length === 1 && (returning[0] === '*' || readColumnReference(returning[0])?.column === '*')) {
+      query.returning = true;
+    } else {
+      returning.forEach((item) => {
+        const ref = readColumnReference(item);
+        if (!ref || ref.column === '*' || readRecord(item)?.as) throw new Error('RETURNING requires unaliased columns.');
+        const before = query.columns.length;
+        const column = columnFor(ref.column, ref.table);
+        if (column.returning) throw new Error('Duplicate RETURNING columns cannot be imported.');
+        column.returning = true;
+        column.returningOnly = query.columns.length > before;
+      });
+    }
+  }
+  query.columns.forEach((column) => {
+    if (type === 'insert' && column.returningOnly) {
+      column.column_values = Array.from({ length: query.rows }, (_, id) => ({ id, value: '' }));
+    }
+    column.column_filters = Array.from({ length: query.filterRows }, (_, id) =>
+      column.column_filters.find((filter) => filter.id === id) || { id, filter: '' });
+  });
+  query.lastColumnId = query.columns.length;
   return query;
 };
 
@@ -810,12 +1203,17 @@ export const mapSqlAstToQueryState = (
   ast: AST | AST[],
   template: QueryType,
   metadata: SqlCanvasMetadata,
+  quotedIdentifiers: ReadonlySet<string> = new Set(),
+  inheritedCtes: CTEType[] = [],
 ): QueryType => {
   const statements = Array.isArray(ast) ? ast : [ast];
-  if (statements.length !== 1 || !isSelect(statements[0])) {
-    throw new Error('Only a single SELECT statement can currently be applied to the canvas.');
+  if (statements.length !== 1) throw new Error('Only one SQL statement can be applied to a workspace.');
+  const [statement] = statements;
+  if (!isSelect(statement)) {
+    if (mutationTypes.includes(statement.type)) return mapMutation(statement as unknown as AstRecord, template, metadata);
+    throw new Error('This SQL statement has no visual workspace.');
   }
-  return mapSelect(statements[0], template, metadata, template.id, template.queryName);
+  return mapSelect(statement, template, metadata, template.id, template.queryName, inheritedCtes, quotedIdentifiers);
 };
 
 // Check the parts of the parsed query that are most easily lost during mapping
@@ -830,6 +1228,24 @@ export const assertCanvasImportPreserved = (input: AST | AST[], output: AST | AS
   };
   const expressionList = (select: Select) => select.columns.map((column) => unwrapExpression(readRecord(column)?.expr));
   const same = (left: unknown, right: unknown) => JSON.stringify(left) === JSON.stringify(right);
+  const predicateSignature = (value: unknown): unknown => {
+    const expression = unwrapExpression(value);
+    if (!expression) return fail('the aggregate FILTER clauses');
+    if (expression.type === 'binary_expr') {
+      return [
+        readString(expression.operator).toUpperCase(),
+        predicateSignature(expression.left),
+        predicateSignature(expression.right),
+      ];
+    }
+    if (expression.type === 'column_ref') {
+      return ['column', readColumnName(expression.column)];
+    }
+    if (expression.type === 'unary_expr') {
+      return [readString(expression.operator).toUpperCase(), predicateSignature(expression.expr)];
+    }
+    return [readString(expression.type), renderExpression(expression, [])];
+  };
   const sourceSignature = (select: Select) => {
     const sources = Array.isArray(select.from) ? select.from : select.from ? [select.from] : [];
     const records = sources.map(readRecord);
@@ -839,17 +1255,21 @@ export const assertCanvasImportPreserved = (input: AST | AST[], output: AST | AS
       if (readString(expression.operator).toUpperCase() === 'AND') {
         return [...comparisons(expression.left), ...comparisons(expression.right)];
       }
-      return [JSON.stringify([expression.operator, [readColumnReference(expression.left),
-        readColumnReference(expression.right)].map((ref) => JSON.stringify(ref)).sort()])];
+      const operator = readString(expression.operator);
+      const sides = [expression.left, expression.right].map((side) =>
+        JSON.stringify(readColumnReference(side) || predicateSignature(side)));
+      if (['=', '<>', '!='].includes(operator)) sides.sort();
+      return [JSON.stringify([operator, sides])];
     };
     return records.map((record, index) => {
       const using = record?.using;
       return [
         record?.table,
+        Boolean(readRecord(record?.expr)?.ast),
         parserSplitCrossJoin(records, index + 1) ? null : record?.as ?? null,
         parserSplitCrossJoin(records, index) ? 'CROSS JOIN' :
           readString(record?.join).toUpperCase().replace(/^(LEFT|RIGHT) OUTER JOIN$/, '$1 JOIN'),
-        Array.isArray(using) ? using.map((key) => readRecord(key)?.value) : null,
+        record?.canvasNatural ? 'NATURAL' : Array.isArray(using) ? using.map((key) => readRecord(key)?.value) : null,
         comparisons(record?.on).sort(),
       ];
     });
@@ -858,41 +1278,26 @@ export const assertCanvasImportPreserved = (input: AST | AST[], output: AST | AS
     .filter((expression) => expression?.over || expression?.type === 'window_func')
     .map((expression) => {
       const specification = resolveWindowSpecification(expression, readNamedWindows(select));
-      const partitionValue = specification?.partitionby;
-      const orderValue = specification?.orderby;
-      const partition = Array.isArray(partitionValue) ? partitionValue : [];
-      const order = Array.isArray(orderValue) ? orderValue : [];
-      const frame = readRecord(specification?.window_frame_clause);
+      const partition = Array.isArray(specification?.partitionby) && specification ? specification.partitionby : [];
+      const order = Array.isArray(specification?.orderby) && specification ? specification.orderby : [];
+      const args = readRecord(expression?.args);
+      const items = Array.isArray(args?.value) && args ? args.value : args?.expr ? [args.expr] : [];
       return {
         fn: readFunctionName(expression).toUpperCase(),
+        args: items.map((item) => renderExpression(item, [])),
         partition: partition.flatMap((entry) => {
           const expr = readRecord(entry)?.expr;
-          return (Array.isArray(expr) ? expr : [expr]).map(readColumnReference);
+          return (Array.isArray(expr) ? expr : [expr]).map((item) => renderExpression(item, []));
         }),
-        order: order.map((entry) => ({
-          column: readColumnReference(readRecord(entry)?.expr),
-          direction: readString(readRecord(entry)?.type).toUpperCase() || 'ASC',
-          nulls: readRecord(entry)?.nulls || null,
-        })),
-        frame: frame ? [frame.operator, readRecord(frame.left)?.value, readRecord(frame.right)?.value] : null,
+        order: order.map((entry) => {
+          const item = readRecord(entry);
+          return [renderExpression(item?.expr, []), readString(item?.type).toUpperCase() || 'ASC',
+            readNullsPosition(item?.nulls), readString(item?.canvasUsing)];
+        }),
+        frame: renderWindowFrame(specification),
+        filter: readRecord(expression?.filter)?.where ? predicateSignature(readRecord(expression?.filter)?.where) : null,
       };
     });
-  const matchesWindow = (
-    before: ReturnType<typeof windowSignature>[number],
-    after: ReturnType<typeof windowSignature>[number],
-  ) => {
-    const compatibleReference = (left: ReturnType<typeof readColumnReference>, right: ReturnType<typeof readColumnReference>) =>
-      left && right && left.column === right.column && (!left.table || left.table === right.table);
-    return before.fn === after.fn && same(before.frame, after.frame) &&
-      before.partition.length === after.partition.length &&
-      before.partition.every((column, i) => compatibleReference(column, after.partition[i])) &&
-      before.order.length === after.order.length &&
-      before.order.every((order, i) => {
-        const candidate = after.order[i];
-        return order.direction === candidate.direction && same(order.nulls, candidate.nulls) &&
-          compatibleReference(order.column, candidate.column);
-      });
-  };
   const literalSignature = (select: Select) => select.columns.flatMap((column, index) => {
     const record = readRecord(column);
     const expr = unwrapExpression(record?.expr);
@@ -901,15 +1306,82 @@ export const assertCanvasImportPreserved = (input: AST | AST[], output: AST | AS
       ? [[index, renderExpression(expr, []), record?.as ?? null]]
       : [];
   });
+  const groupBySignature = (select: Select) => {
+    if (!select.groupby) return [];
+    const groupBy = readRecord(select.groupby);
+    if (!groupBy || !Array.isArray(groupBy.columns)) return fail('the GROUP BY clauses');
+    return groupBy.columns.map((entry) => {
+      const expression = readRecord(entry)?.expr || entry;
+      const reference = readColumnReference(expression);
+      const selectedAlias = reference && select.columns.find(
+        (column) => readString(readRecord(column)?.as) === reference.column,
+      );
+      return renderExpression(readRecord(selectedAlias)?.expr || expression, []);
+    });
+  };
+  const aggregateSignature = (select: Select) => select.columns.flatMap((column, index) => {
+    const record = readRecord(column);
+    const expression = unwrapExpression(record?.expr);
+    if (expression?.type !== 'aggr_func' || expression.over) return [];
+    const args = readRecord(expression.args);
+    const filter = readRecord(expression.filter);
+    return [[
+      index,
+      readFunctionName(expression).toUpperCase(),
+      readString(args?.distinct).toUpperCase(),
+      renderFunctionArguments(args?.expr ? [args.expr] : [], args, [], false),
+      filter?.where ? predicateSignature(filter.where) : null,
+    ]];
+  });
+  const caseSignature = (select: Select) => select.columns.flatMap((column, index) => {
+    const record = readRecord(column);
+    const expression = unwrapExpression(record?.expr);
+    return expression?.type === 'case' ? [[index, renderExpression(expression, []), record?.as ?? null]] : [];
+  });
+  const filterRowsSignature = (condition: unknown) => condition
+    ? toDisjunctiveRows(condition).map((row) =>
+        row.map((item) => JSON.stringify(predicateSignature(item))).sort().join('|'),
+      ).sort()
+    : [];
+  const orderSignature = (select: Select) => (select.orderby || []).map((entry) => {
+    const item = readRecord(entry);
+    const reference = readColumnReference(item?.expr);
+    const alias = reference && !reference.table
+      ? select.columns.find((column) => readRecord(column)?.as === reference.column)
+      : undefined;
+    const expression = unwrapExpression(readRecord(alias)?.expr || item?.expr);
+    const value = expression?.over
+      ? [readFunctionName(expression).toUpperCase(), renderExpression(readRecord(expression.args)?.expr, [])]
+      : renderExpression(expression, []);
+    return [value, readString(item?.type).toUpperCase() || 'ASC', readNullsPosition(item?.nulls)];
+  });
   const checkSelect = (left: Select, right: Select) => {
     if (!same(sourceSignature(left), sourceSignature(right))) fail('the FROM or JOIN clauses');
-    const originalWindows = windowSignature(left);
-    const generatedWindows = windowSignature(right);
-    if (originalWindows.length !== generatedWindows.length ||
-        originalWindows.some((window, index) => !matchesWindow(window, generatedWindows[index]))) {
-      fail('the window specifications');
+    const derivedSources = (select: Select) => (Array.isArray(select.from) ? select.from : [])
+      .map((source) => readRecord(readRecord(source)?.expr)?.ast)
+      .filter(isSelectAst);
+    const leftDerived = derivedSources(left);
+    const rightDerived = derivedSources(right);
+    if (leftDerived.length !== rightDerived.length) fail('the FROM subqueries');
+    leftDerived.forEach((subquery, index) => checkSelect(subquery, rightDerived[index]));
+    const expandsWildcard = left.columns.some((column) => {
+      const ref = readColumnReference(readRecord(column)?.expr);
+      return ref?.column === '*' && !ref.table;
+    });
+    if (!expandsWildcard && left.columns.length !== right.columns.length) fail('the SELECT projections');
+    if (!same(readPagination(left), readPagination(right))) fail('the LIMIT or OFFSET clauses');
+    if (!same(orderSignature(left), orderSignature(right))) fail('the ORDER BY clauses');
+    if (!same(filterRowsSignature(left.where), filterRowsSignature(right.where)) ||
+        !same(filterRowsSignature(left.having), filterRowsSignature(right.having))) {
+      fail('the WHERE or HAVING conditions');
     }
+    if (!same(windowSignature(left), windowSignature(right))) fail('the window specifications');
     if (!same(literalSignature(left), literalSignature(right))) fail('the SELECT literals');
+    if (!same(groupBySignature(left), groupBySignature(right))) fail('the GROUP BY clauses');
+    if (!same(aggregateSignature(left), aggregateSignature(right))) {
+      fail('aggregate DISTINCT or FILTER clauses');
+    }
+    if (!same(caseSignature(left), caseSignature(right))) fail('the CASE expressions');
 
     const originalCtes = left.with || [];
     const generatedCtes = right.with || [];
@@ -920,7 +1392,8 @@ export const assertCanvasImportPreserved = (input: AST | AST[], output: AST | AS
         const columns = readRecord(entry)?.columns;
         return Array.isArray(columns) ? columns.map((column) => readColumnName(readRecord(column)?.column)) : [];
       };
-      if (cte.name.value !== generated.name.value || !same(names(cte), names(generated))) {
+      if (cte.name.value !== generated.name.value || !same(names(cte), names(generated)) ||
+          readRecord(cte)?.canvasMaterialization !== readRecord(generated)?.canvasMaterialization) {
         fail(`the definition or output column names of CTE "${cte.name.value}"`);
       }
       const selectBody = (entry: typeof cte) => asSelect(readRecord(entry.stmt)?.ast ?? entry.stmt);
@@ -935,9 +1408,32 @@ export const assertCanvasImportPreserved = (input: AST | AST[], output: AST | AS
     const generatedSet = nextSelect(right);
     if (Boolean(originalSet) !== Boolean(generatedSet) ||
         readRecord(left)?.set_op !== readRecord(right)?.set_op) fail('the set operations');
+    if (originalSet && Boolean(readRecord(left)?.parentheses_symbol) !== Boolean(readRecord(right)?.parentheses_symbol)) {
+      fail('the scope of the set operands');
+    }
     if (originalSet && generatedSet) checkSelect(originalSet, generatedSet);
   };
 
+  const single = (value: AST | AST[]) => Array.isArray(value) && value.length === 1 ? value[0] : value;
+  const originalStatement = readRecord(single(input));
+  const generatedStatement = readRecord(single(output));
+  if (originalStatement && generatedStatement && mutationTypes.includes(readString(originalStatement.type))) {
+    const signature = (statement: AstRecord) => {
+      const targets = Array.isArray(statement.table) ? statement.table : [];
+      const returning = readRecord(statement.returning)?.columns;
+      const conditions = statement.where ? toDisjunctiveRows(statement.where)
+        .map((row) => row.map((condition) => JSON.stringify(predicateSignature(condition))).sort()).sort() : [];
+      const assignments = Array.isArray(statement.set) ? statement.set.map((item) => [
+        readColumnReference(item)?.column, readRecord(item)?.value,
+      ]) : null;
+      return [statement.type, targets.map((target) => readRecord(target)?.table),
+        Array.isArray(statement.columns) ? statement.columns.map((column) => readRecord(column)?.value) : null,
+        statement.values ?? null, assignments, conditions,
+        Array.isArray(returning) ? returning.map((item) => readColumnReference(item)?.column || item) : null];
+    };
+    if (!same(signature(originalStatement), signature(generatedStatement))) fail('the mutation statement');
+    return;
+  }
   const original = asSelect(input);
   const generated = asSelect(output);
   if (original && generated) checkSelect(original, generated);

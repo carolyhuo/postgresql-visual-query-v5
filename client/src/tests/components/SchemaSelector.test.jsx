@@ -1,6 +1,6 @@
 import React from 'react';
-import { shallow } from 'enzyme';
-import { SchemaSelector } from '../../components/SchemaSelector';
+import { mountWithProviders } from '../utils/testRenderUtils';
+import SchemaSelector from '../../components/SchemaSelector';
 
 describe('Component: SchemaSelector', () => {
   let component;
@@ -18,7 +18,7 @@ describe('Component: SchemaSelector', () => {
   });
 
   test('SchemaSelector renders with default props', () => {
-    component = shallow(<SchemaSelector {...props} />);
+    component = mountWithProviders(<SchemaSelector {...props} />);
 
     expect(component).toMatchSnapshot();
   });

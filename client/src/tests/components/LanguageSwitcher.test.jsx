@@ -1,12 +1,12 @@
 import React from 'react';
-import { shallow } from 'enzyme';
-import { LanguageSwitcher } from '../../components/LanguageSwitcher';
+import { mountWithProviders } from '../utils/testRenderUtils';
+import LanguageSwitcher from '../../components/LanguageSwitcher';
 
 describe('Component: LanguageSwitcher', () => {
   let component;
 
   test('LanguageSwitcher renders with default props', () => {
-    component = shallow(<LanguageSwitcher language={{ name: 'English', code: 'eng' }} />);
+    component = mountWithProviders(<LanguageSwitcher />);
 
     expect(component).toMatchSnapshot();
   });

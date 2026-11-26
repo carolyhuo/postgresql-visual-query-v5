@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React from 'react';
 import { CustomInput } from 'reactstrap';
 import { updateColumn } from '../actions/queryActions';
 import { useAppDispatch } from '../hooks';
@@ -10,7 +10,6 @@ interface UpdateSwitchProps {
 }
 
 const UpdateSwitch: React.FC<UpdateSwitchProps> = ({ column }) => {
-  const [enabled, setEnabled] = useState(column.value_enabled);
   const dispatch = useAppDispatch();
 
   const handleChange = () => {
@@ -18,7 +17,6 @@ const UpdateSwitch: React.FC<UpdateSwitchProps> = ({ column }) => {
       ..._.cloneDeep(column),
       value_enabled: !column.value_enabled,
     };
-    setEnabled(!enabled);
     dispatch(updateColumn(updatedColumn));
   };
 
@@ -28,8 +26,7 @@ const UpdateSwitch: React.FC<UpdateSwitchProps> = ({ column }) => {
       name="valueSwitch"
       key={column.id}
       type="switch"
-      defaultValue={enabled.toString()}
-      checked={enabled}
+      checked={column.value_enabled}
       onChange={handleChange}
     />
   );

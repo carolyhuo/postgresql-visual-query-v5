@@ -2,10 +2,19 @@ import { configureStore } from '@reduxjs/toolkit';
 import { logger } from 'redux-logger';
 import rootReducer from './reducers';
 
-// Function to save state to session storage
+const withoutCredentials = (state: any) => {
+  if (!state || typeof state !== 'object' || !state.host || typeof state.host !== 'object') {
+    return state;
+  }
+
+  const host = { ...state.host };
+  delete host.password;
+  return { ...state, host };
+};
+
 const saveToSessionStorage = (state: any) => {
   try {
-    sessionStorage.setItem('state', JSON.stringify(state));
+    sessionStorage.setItem('state', JSON.stringify(withoutCredentials(state)));
   } catch (e) {
     console.error('Could not save state:', e);
   }
@@ -15,7 +24,17 @@ const saveToSessionStorage = (state: any) => {
 const loadFromSessionStorage = () => {
   try {
     const serializedState = sessionStorage.getItem('state');
-    return serializedState ? JSON.parse(serializedState) : undefined;
+    if (!serializedState) {
+      return undefined;
+    }
+
+    const state = withoutCredentials(JSON.parse(serializedState));
+    if (state?.host) {
+      state.host.loggedIn = false;
+      state.host.connected = false;
+      state.host.database = '';
+    }
+    return state;
   } catch (e) {
     console.error('Could not load state:', e);
     return undefined;

@@ -25,6 +25,7 @@ describe('queries reducer', () => {
     const newQuery = {
       ...INITIAL_STATE,
       id: 1,
+      queryName: 'Query 1',
     };
 
     expect(state).toEqual([newQuery]);
@@ -43,11 +44,13 @@ describe('queries reducer', () => {
     const query1 = {
       ...INITIAL_STATE,
       id: 1,
+      queryName: 'Query 1',
     };
 
     const query2 = {
       ...INITIAL_STATE,
       id: 4,
+      queryName: 'Query 4',
     };
 
     expect(state).toEqual([query1, query2]);

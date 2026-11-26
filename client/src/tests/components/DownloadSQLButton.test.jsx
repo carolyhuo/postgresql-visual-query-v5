@@ -1,35 +1,29 @@
 import React from 'react';
-import { shallow } from 'enzyme';
-import { DownloadSQLButton } from '../../components/DownloadSQLButton';
+import { mountWithProviders } from '../utils/testRenderUtils';
+import DownloadSQLButton from '../../components/DownloadSQLButton';
 
 describe('Component: DownloadSQLButton', () => {
   let component;
 
   test('DownloadSQLButton renders with default props', () => {
-    component = shallow(<DownloadSQLButton sql="" />);
+    component = mountWithProviders(<DownloadSQLButton />);
 
     expect(component).toMatchSnapshot();
   });
 
-  test('DownloadSQLButton click with navigator.msSaveBlob', () => {
-    window.navigator.msSaveBlob = true;
-    window.navigator.msSaveOrOpenBlob = jest.fn();
+  test('DownloadSQLButton creates a downloadable SQL file on click', () => {
+    const createObjectURL = jest.fn(() => 'blob:test');
+    const appendChild = jest.spyOn(document.body, 'appendChild');
+    const click = jest.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(() => {});
+    global.URL.createObjectURL = createObjectURL;
+    component = mountWithProviders(<DownloadSQLButton />);
 
-    component = shallow(<DownloadSQLButton sql="" />);
+    component.find('Button').simulate('click');
 
-    component.simulate('click');
-
-    expect(component).toMatchSnapshot();
-  });
-
-  test('DownloadSQLButton click without navigator.msSaveBlob', () => {
-    window.navigator.msSaveBlob = false;
-    global.URL.createObjectURL = jest.fn();
-
-    component = shallow(<DownloadSQLButton sql="" />);
-
-    component.find('Button');
-
-    expect(component).toMatchSnapshot();
+    expect(createObjectURL).toHaveBeenCalled();
+    expect(appendChild).toHaveBeenCalledWith(expect.objectContaining({ download: 'select_query.sql' }));
+    expect(click).toHaveBeenCalled();
+    appendChild.mockRestore();
+    click.mockRestore();
   });
 });

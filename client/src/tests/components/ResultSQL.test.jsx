@@ -1,34 +1,31 @@
 import React from 'react';
-import { shallow } from 'enzyme';
-import { ResultSQL } from '../../components/ResultSQL';
+import { createTestStore, mountWithProviders } from '../utils/testRenderUtils';
+import ResultSQL from '../../components/ResultSQL';
+
+jest.mock('react-codemirror2', () => ({ UnControlled: () => null }));
 
 describe('Component: ResultSQL', () => {
   let component;
-  let props;
+  let store;
 
   beforeEach(() => {
-    props = {
-      sql: '',
-      updateSqlProp: jest.fn(),
-      data: 'test',
-    };
+    store = createTestStore();
   });
 
   test('ResultSQL renders with default props', () => {
-    component = shallow(<ResultSQL {...props} />);
+    component = mountWithProviders(<ResultSQL isFloating={false} onFloatToggle={jest.fn()} isActive={false} />, {
+      store,
+    });
 
     expect(component).toMatchSnapshot();
   });
 
-  test('ResultSQL should call with updateSqlProp once', () => {
-    const editor = {};
-    const data = { origin: 'test' };
-    const value = 'test';
+  test('ResultSQL dispatches SQL generation when the editor is active', () => {
+    component = mountWithProviders(<ResultSQL isFloating={false} onFloatToggle={jest.fn()} isActive />, { store });
 
-    component = shallow(<ResultSQL {...props} />);
-
-    component.find('UnControlled').invoke('onChange')(editor, data, value);
-
-    expect(props.updateSqlProp).toBeCalled();
+    expect(store.getActions()).toContainEqual({
+      type: 'GENERATE_SQL',
+      payload: { queries: expect.any(Array) },
+    });
   });
 });

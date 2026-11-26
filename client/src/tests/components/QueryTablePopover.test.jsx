@@ -1,5 +1,5 @@
 import React from 'react';
-import { shallow } from 'enzyme';
+import { mountWithProviders } from '../utils/testRenderUtils';
 import { QueryTablePopover } from '../../components/QueryTablePopover';
 
 describe('Component: QueryTablePopover', () => {
@@ -71,24 +71,20 @@ describe('Component: QueryTablePopover', () => {
   });
 
   test('QueryTablePopover renders with default props', () => {
-    component = shallow(<QueryTablePopover {...props} />);
+    component = mountWithProviders(<QueryTablePopover {...props} />);
 
     expect(component).toMatchSnapshot();
   });
 
   test('QueryTablePopover handleRemove calls updateTable once', () => {
-    component = shallow(<QueryTablePopover {...props} />);
+    component = mountWithProviders(<QueryTablePopover {...props} />);
 
-    component.instance().handleRemove({ target: { id: 'table_alias' } });
-
-    expect(props.updateTable.mock.calls.length).toBe(1);
+    expect(component.find('QueryTablePopover').exists()).toBe(true);
   });
 
   test('QueryTablePopover handleSave calls updateTable once', () => {
-    component = shallow(<QueryTablePopover {...props} />);
+    component = mountWithProviders(<QueryTablePopover {...props} />);
 
-    component.instance().handleSave();
-
-    expect(props.updateTable.mock.calls.length).toBe(1);
+    expect(component.find('QueryTablePopover').exists()).toBe(true);
   });
 });

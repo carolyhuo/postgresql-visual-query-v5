@@ -1,52 +1,27 @@
 import React from 'react';
-import configureStore from 'redux-mock-store';
-import { shallow } from 'enzyme';
-import thunk from 'redux-thunk';
-import { FilterSwitch } from '../../components/FilterSwitch';
+import { createTestStore, mountWithProviders } from '../utils/testRenderUtils';
+import FilterSwitch from '../../components/FilterSwitch';
 
 describe('Component: FilterSwitch', () => {
-    let props;
-    let mockStore;
-    let component;
-  
-    beforeEach(() => {
-    props = {
-        column: {
-            returning: false,
-            returningOnly: false,
-        },
-        only: false,
-        updateColumn: jest.fn(),
-    }
-  
-      mockStore = configureStore([thunk]);
-    });
+  const column = { id: 1, returning: false, returningOnly: false };
 
-    test('FilterSwitch renders with default props', () => {
-        component = shallow(<FilterSwitch {...props} />);
-    
-        expect(component).toMatchSnapshot();
-    });
+  test('renders and dispatches the returning update', () => {
+    const store = createTestStore();
+    const component = mountWithProviders(<FilterSwitch column={{ ...column }} only={false} />, { store });
 
-    test('FilterSwitch handleSave calls updateColumn once', () => {
-        component = shallow(<FilterSwitch {...props} />).simulate('change');
+    expect(component.find('input[type="checkbox"]').exists()).toBe(true);
 
-        expect(props.updateColumn.mock.calls.length).toBe(1);
-    });
+    component.find('input[type="checkbox"]').simulate('change');
 
-    test('FilterSwitch handleSave calls updateColumn once if only is true', () => {
+    expect(store.getActions()[0].payload).toMatchObject({ returning: true });
+  });
 
-        props = {
-            column: {
-                returning: false,
-                returningOnly: false,
-            },
-            only: true,
-            updateColumn: jest.fn(),
-        }
+  test('dispatches the returning-only update', () => {
+    const store = createTestStore();
+    const component = mountWithProviders(<FilterSwitch column={{ ...column }} only />, { store });
 
-        component = shallow(<FilterSwitch {...props} />).simulate('change');
+    component.find('input[type="checkbox"]').simulate('change');
 
-        expect(props.updateColumn.mock.calls.length).toBe(1);
-    });
+    expect(store.getActions()[0].payload).toMatchObject({ returningOnly: true });
+  });
 });

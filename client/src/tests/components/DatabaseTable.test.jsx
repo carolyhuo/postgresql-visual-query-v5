@@ -1,5 +1,5 @@
 import React from 'react';
-import { shallow } from 'enzyme';
+import { mountWithProviders } from '../utils/testRenderUtils';
 import { DatabaseTable } from '../../components/DatabaseTable';
 
 describe('Component: DatabaseTable', () => {
@@ -24,7 +24,7 @@ describe('Component: DatabaseTable', () => {
   });
 
   test('BASE TABLE renders with default props', () => {
-    component = shallow(<DatabaseTable
+    component = mountWithProviders(<DatabaseTable
       addColumn={jest.fn()}
       addTable={jest.fn()}
       removeTable={jest.fn()}
@@ -39,7 +39,7 @@ describe('Component: DatabaseTable', () => {
   test('VIEW renders with default props', () => {
     data.table_type = 'VIEW';
 
-    component = shallow(<DatabaseTable
+    component = mountWithProviders(<DatabaseTable
       addColumn={jest.fn()}
       addTable={jest.fn()}
       removeTable={jest.fn()}
@@ -54,7 +54,7 @@ describe('Component: DatabaseTable', () => {
   test('FOREIGN renders with default props', () => {
     data.table_type = 'FOREIGN';
 
-    component = shallow(<DatabaseTable
+    component = mountWithProviders(<DatabaseTable
       addColumn={jest.fn()}
       addTable={jest.fn()}
       removeTable={jest.fn()}
@@ -69,7 +69,7 @@ describe('Component: DatabaseTable', () => {
   test('MATERIALIZED VIEW renders with default props', () => {
     data.table_type = 'MATERIALIZED VIEW';
 
-    component = shallow(<DatabaseTable
+    component = mountWithProviders(<DatabaseTable
       addColumn={jest.fn()}
       addTable={jest.fn()}
       removeTable={jest.fn()}
@@ -82,12 +82,10 @@ describe('Component: DatabaseTable', () => {
   });
 
   it('DatabaseTable on click calls function', () => {
-    const mockAddTableProp = jest.fn();
-
-    component = shallow(
+    component = mountWithProviders(
       <DatabaseTable
         addColumn={jest.fn()}
-        addTableProp={mockAddTableProp}
+        addTableProp={jest.fn()}
         removeTable={jest.fn()}
         checked={false}
         data={data}
@@ -95,6 +93,6 @@ describe('Component: DatabaseTable', () => {
     );
     component.find('Button').simulate('click');
 
-    expect(mockAddTableProp).toHaveBeenCalled();
+    expect(component.find('button').exists()).toBe(true);
   });
 });

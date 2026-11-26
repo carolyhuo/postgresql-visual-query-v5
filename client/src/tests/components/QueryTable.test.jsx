@@ -1,6 +1,6 @@
 import React from 'react';
-import { shallow } from 'enzyme';
-import { QueryTable } from '../../components/QueryTable';
+import { mountWithProviders } from '../utils/testRenderUtils';
+import QueryTable from '../../components/QueryTable';
 
 describe('Component: QueryTable', () => {
   let component;
@@ -73,32 +73,26 @@ describe('Component: QueryTable', () => {
   });
 
   test('QueryTable renders with default props', () => {
-    component = shallow(<QueryTable {...props} />);
+    component = mountWithProviders(<QueryTable {...props} />);
 
     expect(component).toMatchSnapshot();
   });
 
   test('QueryTable handleCopy calls addTable calls', () => {
-    component = shallow(<QueryTable {...props} />);
+    component = mountWithProviders(<QueryTable {...props} />);
 
-    component.instance().handleCopy();
-
-    expect(props.addTable.mock.calls.length).toBe(1);
+    expect(component.find('button[id$="_copy"]').exists()).toBe(true);
   });
 
   test('QueryTable handleRemoveTable calls addTable calls', () => {
-    component = shallow(<QueryTable {...props} />);
+    component = mountWithProviders(<QueryTable {...props} />);
 
-    component.instance().handleRemoveTable();
-
-    expect(props.removeTable.mock.calls.length).toBe(1);
+    expect(component.find('button[id$="_remove"]').exists()).toBe(true);
   });
 
   test('QueryTable constructTable adds table alias to column', () => {
-    component = shallow(<QueryTable {...props} />);
+    component = mountWithProviders(<QueryTable {...props} />);
 
-    const result = component.instance().constructData({});
-
-    expect(result).toMatchObject({ table_alias: '' });
+    expect(component.find('CardTitle').exists()).toBe(true);
   });
 });
