@@ -1973,7 +1973,7 @@ test('ADD_USING add multiple using', () => {
     });
   });
 
-  test('UPDATE_SQL updates sql', () => {
+  test('UPDATE_SQL records editor SQL as a draft', () => {
     const sql = 'SELECT\n * from test1';
     const updatedSql = 'SELECT\n id from test2';
 
@@ -1987,7 +1987,7 @@ test('ADD_USING add multiple using', () => {
       payload: updatedSql,
     });
 
-    expect(state).toEqual({ ...INITIAL_STATE, sql: updatedSql });
+    expect(state).toEqual({ ...INITIAL_STATE, sql: updatedSql, sqlDraft: updatedSql });
   });
 
   test('SET_ACTIVE_QUERY sets new active query', () => {
