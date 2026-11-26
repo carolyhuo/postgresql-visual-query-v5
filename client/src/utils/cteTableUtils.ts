@@ -11,12 +11,21 @@ export const visibleCtes = (query: QueryType, includeLocal = true): CTEType[] =>
   return [...local, ...ctes.slice(0, index)];
 };
 
+// The recursive term can read the anchor output before PostgreSQL adds SEARCH and CYCLE columns.
+export const recursiveCteReference = (query: QueryType): CTEType | undefined => {
+  const active = query.ctes?.find((cte) => cte.id === query.activeTab || cte.name === query.activeTab);
+  return active?.recursive ? { ...active, search: undefined, cycle: undefined } : undefined;
+};
+
 const inferredColumnName = (column: QueryColumnType) => {
   const functionName = column.column_aggregate || column.column_single_line_function;
   if (functionName) return functionName.toLowerCase();
   if (column.selectLiteral !== undefined) return '?column?';
   if (column.column_name === column.column_name_original) return column.column_name;
   const expression = column.column_name.trim();
+  if (column.column_name_original === undefined && /^[a-z_\u0080-\uffff][\w$\u0080-\uffff]*$/i.test(expression)) {
+    return expression;
+  }
   if (/^CASE\b/i.test(expression)) return 'case';
   return expression.match(/^([a-z_][\w$]*)\s*\(/i)?.[1].toLowerCase() || '?column?';
 };

@@ -1,6 +1,6 @@
 import axiosClient from '../utils/axiosClient';
 import { Dispatch } from 'redux';
-import { clearConnectionCredentials } from '../utils/credentials';
+import { beginSessionChange, getSessionGeneration, invalidateConnection, setSessionUser } from '../utils/sessionLifecycle';
 import { CLOSE_ALL_TABLE_VIEWS } from './tableViewActions';
 
 export const DELETE_QUERY = 'DELETE_QUERY';
@@ -17,15 +17,37 @@ export const DISCONNECT_FROM_DATABASE = 'DISCONNECT_FROM_DATABASE';
 export const PSQL_VERSION = 'PSQL_VERSION';
 export const PSQL_RESERVED_KEYWORDS = 'PSQL_RESERVED_KEYWORDS';
 export const CONNECT_TO_DATABASE = 'CONNECT_TO_DATABASE';
+export const SESSION_EXPIRED = 'SESSION_EXPIRED';
 
-interface DatabaseState {
-  user: string;
-  password: string;
-}
+export const errorResponse = (error: unknown) =>
+  (error as { response?: { status: number; data?: { code?: string; message?: string } } } | null)?.response;
+
+export const errorMessage = (error: unknown) =>
+  errorResponse(error)?.data?.message || (error instanceof Error ? error.message : String(error));
+
+export const expireSessionIfNeeded = (error: unknown, generation: number, dispatch: Dispatch) => {
+  if (generation !== getSessionGeneration()) return true;
+  const response = errorResponse(error);
+  if (response?.status === 401 && response.data?.code === 'SESSION_REQUIRED') {
+    beginSessionChange();
+    setSessionUser('');
+    dispatch({ type: SESSION_EXPIRED });
+    return true;
+  }
+  return false;
+};
+
+export const clearWorkspace = (dispatch: Dispatch) => {
+  dispatch({ type: DELETE_QUERY });
+  dispatch({ type: DELETE_DATABASE });
+  dispatch({ type: DELETE_QUERIES });
+  dispatch({ type: CLOSE_ALL_TABLE_VIEWS });
+};
 
 export const disconnect =
   () =>
   (dispatch: Dispatch): void => {
+    invalidateConnection();
     dispatch({ type: DELETE_QUERY });
     dispatch({ type: DELETE_DATABASE });
     dispatch({ type: DELETE_QUERIES });
@@ -35,45 +57,57 @@ export const disconnect =
 
 export const logout =
   () =>
-  (dispatch: Dispatch): void => {
-    clearConnectionCredentials();
-    dispatch({ type: DELETE_QUERY });
-    dispatch({ type: DELETE_DATABASE });
-    dispatch({ type: DELETE_QUERIES });
-    dispatch({ type: DELETE_HOST });
-    dispatch({ type: LOGGED_OUT });
+  async (dispatch: Dispatch): Promise<void> => {
+    const generation = beginSessionChange();
+    try {
+      await axiosClient.post('/database/logout', {});
+      if (generation !== getSessionGeneration()) return;
+      setSessionUser('');
+      clearWorkspace(dispatch);
+      dispatch({ type: DELETE_HOST });
+      dispatch({ type: LOGGED_OUT });
+    } catch (error) {
+      if (!expireSessionIfNeeded(error, generation, dispatch)) {
+        dispatch({ type: CONNECT_ERROR, payload: errorMessage(error) });
+      }
+    }
   };
 
 export const getDatabaseVersion =
-  (state: DatabaseState) =>
+  () =>
   async (dispatch: Dispatch): Promise<void> => {
-    const data = {
-      user: state.user,
-      password: state.password,
-    };
-    const response = await axiosClient.post('/database/version', data);
-    if (response.data) {
-      dispatch({ type: PSQL_VERSION, payload: response.data.version });
+    const generation = getSessionGeneration();
+    try {
+      const response = await axiosClient.post('/database/version', {});
+      if (generation === getSessionGeneration() && response.data) {
+        dispatch({ type: PSQL_VERSION, payload: response.data.version });
+      }
+    } catch (error) {
+      expireSessionIfNeeded(error, generation, dispatch);
     }
   };
 
 export const getReservedKeywords =
-  (state: DatabaseState) =>
+  () =>
   async (dispatch: Dispatch): Promise<void> => {
-    const data = {
-      user: state.user,
-      password: state.password,
-    };
-    const response = await axiosClient.post('/database/reserved-keywords', data);
-    if (response.data) {
-      // Store in both Redux and sessionStorage
-      sessionStorage.setItem('psql_reserved_keywords', JSON.stringify(response.data));
-      dispatch({ type: PSQL_RESERVED_KEYWORDS, payload: response.data });
+    const generation = getSessionGeneration();
+    try {
+      const response = await axiosClient.post('/database/reserved-keywords', {});
+      if (generation === getSessionGeneration() && response.data) {
+        dispatch({ type: PSQL_RESERVED_KEYWORDS, payload: response.data });
+        try {
+          sessionStorage.setItem('psql_reserved_keywords', JSON.stringify(response.data));
+        } catch {
+          // The Redux copy remains available when browser storage is unavailable.
+        }
+      }
+    } catch (error) {
+      expireSessionIfNeeded(error, generation, dispatch);
     }
   };
 
 export const connectToDatabase =
   (database: string) =>
   (dispatch: Dispatch): void => {
-    dispatch({ type: CONNECT_TO_DATABASE, payload: { database } }); // Update the database in the host reducer
+    dispatch({ type: CONNECT_TO_DATABASE, payload: { database } });
   };

@@ -56,6 +56,12 @@ test('rejects an unresolved CTE wildcard instead of creating a literal star colu
 test.each([
   'WITH RECURSIVE nums(n) AS (SELECT 1 UNION ALL SELECT n + 1 FROM nums WHERE n < 5) SELECT n FROM nums;',
   'WITH x AS (WITH RECURSIVE nums AS (SELECT 1 AS n UNION ALL SELECT n + 1 FROM nums WHERE n < 5) SELECT n FROM nums) SELECT n FROM x;',
-])('rejects recursive CTEs before applying a visual model: %s', (sql) => {
-  expect(() => importSql(sql)).toThrow('Recursive CTEs (WITH RECURSIVE) are not supported for canvas import.');
+])('preserves the anchor, recursive term and output column: %s', (sql) => {
+  const query = importSql(sql);
+  const recursive = query.ctes[0].recursive ? query.ctes[0] : query.ctes[0].query.ctes[0];
+  expect(recursive.recursive).toBe(true);
+  expect(recursive.query.sets[0].type).toBe('unionall');
+  expect(recursive.query.sets[0].query.tables[0]).toMatchObject({ table_type: 'CTE', table_name: 'nums' });
+  expect(query.tables[0].columns.map((column) => column.column_name)).toEqual(['n']);
+  expect(buildQuery({ data: query, queries: [] })).toMatch(/WITH RECURSIVE[\s\S]*UNION ALL[\s\S]*FROM nums/);
 });

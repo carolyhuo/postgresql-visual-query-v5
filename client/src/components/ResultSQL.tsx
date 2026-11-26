@@ -4,7 +4,7 @@ import 'codemirror/mode/sql/sql';
 import 'codemirror/addon/edit/matchbrackets';
 import { UnControlled as CodeMirror } from 'react-codemirror2';
 import { useAppDispatch, useAppSelector } from '../hooks';
-import { generateSql, updateSql } from '../actions/queryActions';
+import { regenerateSql, updateSql } from '../actions/queryActions';
 import { translations } from '../utils/translations';
 import { buildActiveQuerySql } from '../utils/queryBuilder';
 
@@ -17,16 +17,17 @@ interface ResultSQLProps {
 export const ResultSQL: React.FC<ResultSQLProps> = ({ isFloating, onFloatToggle, isActive }) => {
   const queryState = useAppSelector((state) => state.query);
   const queries = useAppSelector((state) => state.queries);
-  const sql =
+  const sql = queryState.sqlDraft ?? (
     queryState.activeTab && queryState.activeTab !== 'main'
       ? buildActiveQuerySql(queryState, [...(queries || []), queryState])
-      : queryState.sql;
+      : queryState.sql
+  );
   const language = useAppSelector((state) => state.settings.language);
   const dispatch = useAppDispatch();
 
   useEffect(() => {
     if (isActive) {
-      dispatch(generateSql());
+      dispatch(regenerateSql());
     }
   }, [isActive]);
 
@@ -93,7 +94,7 @@ export const ResultSQL: React.FC<ResultSQLProps> = ({ isFloating, onFloatToggle,
           className="CodeMirror"
           value={sql}
           onChange={(editor, data, value) => {
-            if (data.origin) {
+            if (data.origin && data.origin !== 'setValue') {
               dispatch(updateSql(value));
             }
           }}

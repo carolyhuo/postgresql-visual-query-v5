@@ -1,6 +1,7 @@
 import { Parser } from 'node-sql-parser';
 import { INITIAL_STATE } from '../../reducers/queryReducer';
 import { prepareCanvasImport } from '../../utils/prepareCanvasImport';
+import * as queryBuilder from '../../utils/queryBuilder';
 import { assertCanvasImportPreserved } from '../../utils/sqlToCanvas';
 
 const schema = { city: ['id', 'name', 'countrycode', 'population'], countrylanguage: ['countrycode', 'language'] };
@@ -58,11 +59,21 @@ test.each([
 test('rejects generated SQL that cannot be parsed and leaves the caller state untouched', () => {
   const previous = prepare(literal);
   const before = JSON.stringify(previous);
-  expect(() => prepareCanvasImport(
-    'SELECT name FROM public.city WHERE population BETWEEN 100 AND 200;',
-    previous,
-    metadata,
-    [],
-  )).toThrow('Could not verify generated SQL');
-  expect(JSON.stringify(previous)).toBe(before);
+  const builder = jest.spyOn(queryBuilder, 'buildQuery').mockReturnValueOnce('SELECT (');
+  try {
+    expect(() => prepareCanvasImport(
+      'SELECT name FROM public.city WHERE population BETWEEN 100 AND 200;',
+      previous,
+      metadata,
+      [],
+    )).toThrow('Could not verify generated SQL');
+    expect(JSON.stringify(previous)).toBe(before);
+  } finally {
+    builder.mockRestore();
+  }
+});
+
+test('imports a BETWEEN filter without losing its upper bound', () => {
+  const result = prepare('SELECT name FROM public.city WHERE population BETWEEN 100 AND 200;');
+  expect(result.sql).toContain('BETWEEN 100 AND 200');
 });

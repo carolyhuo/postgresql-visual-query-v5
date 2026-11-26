@@ -344,7 +344,6 @@ export interface LoggedInAction {
   type: typeof LOGGED_IN;
   payload: {
     user: string;
-    password: string;
     database: string;
   };
 }

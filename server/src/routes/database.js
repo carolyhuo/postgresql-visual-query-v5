@@ -3,6 +3,9 @@ import Router from 'express-promise-router';
 import connectToDatabase, { connectToPostgres } from '../utils.js';
 // eslint-disable-next-line import/extensions
 import queries from '../queries.js';
+import {
+  endSession, rejectSession, requireSession, startSession
+} from '../session.js'; // eslint-disable-line import/extensions
 
 const router = new Router();
 
@@ -26,7 +29,8 @@ const sendDatabaseError = (res, err) => {
   }
 };
 
-const withDatabase = (connect, handler) => async (req, res) => {
+const sendResult = (req, res, result) => res.json(result);
+const withDatabase = (connect, handler, onSuccess = sendResult) => async (req, res) => {
   let db;
   let result;
   let error;
@@ -53,8 +57,35 @@ const withDatabase = (connect, handler) => async (req, res) => {
   if (error) {
     return sendDatabaseError(res, error);
   }
-  return res.json(result);
+  return onSuccess(req, res, result);
 };
+
+router.post('/login', (req, res, next) => {
+  const { user, password } = req.body || {};
+  res.set('Cache-Control', 'no-store');
+  if (typeof user !== 'string' || !user || typeof password !== 'string') {
+    return res.status(400).json({ message: 'Username and password are required.' });
+  }
+  req.databaseCredentials = { user, password };
+  return next();
+}, withDatabase(
+  req => connectToPostgres(req.databaseCredentials),
+  async () => undefined,
+  (req, res) => {
+    startSession(req, res, req.databaseCredentials);
+    return res.json({ user: req.databaseCredentials.user });
+  }
+));
+
+router.post('/logout', (req, res) => {
+  if (!endSession(req, res)) return rejectSession(res);
+  return res.status(204).end();
+});
+
+router.use(requireSession);
+router.get('/session', (req, res) => res.json({ user: req.databaseCredentials.user }));
+
+const connectToSystemDatabase = req => connectToPostgres(req.databaseCredentials);
 
 router.post(
   '/tables',
@@ -82,7 +113,7 @@ router.post(
 
 router.post(
   '/databases',
-  withDatabase(connectToPostgres, async (db) => {
+  withDatabase(connectToSystemDatabase, async (db) => {
     const queryRes = await db.query(queries.postgre.databases);
     if (queryRes.rows) {
       queryRes.rows = queryRes.rows
@@ -94,13 +125,8 @@ router.post(
 );
 
 router.post(
-  '/login',
-  withDatabase(connectToPostgres, async () => ({ connected: true }))
-);
-
-router.post(
   '/version',
-  withDatabase(connectToPostgres, async (db) => {
+  withDatabase(connectToSystemDatabase, async (db) => {
     const queryRes = await db.query(queries.postgre.databaseVersion);
     return queryRes.rows[0];
   })
@@ -108,7 +134,7 @@ router.post(
 
 router.post(
   '/reserved-keywords',
-  withDatabase(connectToPostgres, async (db) => {
+  withDatabase(connectToSystemDatabase, async (db) => {
     const queryRes = await db.query(queries.postgre.reservedKeywords);
     return queryRes.rows.filter(row => row.catdesc !== 'unreserved');
   })

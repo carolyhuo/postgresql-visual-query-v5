@@ -28,3 +28,10 @@ export const importQueryWorkspaces = (previous: QueryType, first: QueryType, res
   payload: { previous, first, rest },
 } as const);
 export type ImportQueryWorkspacesAction = ReturnType<typeof importQueryWorkspaces>;
+
+export const RESTORE_QUERY_WORKSPACE = 'RESTORE_QUERY_WORKSPACE';
+export const restoreQueryWorkspace = (active: QueryType, inactive: QueryType[]) => ({
+  type: RESTORE_QUERY_WORKSPACE,
+  payload: { active, inactive },
+} as const);
+export type RestoreQueryWorkspaceAction = ReturnType<typeof restoreQueryWorkspace>;

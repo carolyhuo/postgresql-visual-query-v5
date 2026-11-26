@@ -2,6 +2,8 @@ import Router from 'express-promise-router';
 // The server uses native ESM, which requires the .js extension for relative imports.
 // eslint-disable-next-line import/extensions
 import connectToDatabase from '../utils.js';
+// eslint-disable-next-line import/extensions
+import { requireSession } from '../session.js';
 
 const router = new Router();
 const MAX_ROWS = 1000;
@@ -21,10 +23,11 @@ const getMaxRows = (requestedMaxRows) => {
   return Math.min(parsedMaxRows, MAX_ROWS);
 };
 
-const stripLeadingComments = sql => sql.replace(/^(?:\s+|--[^\r\n]*(?:\r?\n|$)|\/\*[\s\S]*?\*\/)*/, '');
-
-const hasMultipleStatements = (sql) => {
+const scanStatement = (sql) => {
   let quote = null;
+  let backslashEscapes = false;
+  let depth = 0;
+  const tokens = [];
   let blockCommentDepth = 0;
   let lineComment = false;
 
@@ -50,6 +53,8 @@ const hasMultipleStatements = (sql) => {
           index += quote.length - 1;
           quote = null;
         }
+      } else if (backslashEscapes && character === '\\') {
+        index += 1;
       } else if (character === quote) {
         if (nextCharacter === quote) {
           index += 1;
@@ -64,7 +69,10 @@ const hasMultipleStatements = (sql) => {
       blockCommentDepth = 1;
       index += 1;
     } else if (character === "'" || character === '"') {
+      if (depth === 0) tokens.push({ word: '', index });
       quote = character;
+      backslashEscapes = character === "'" && /[eE]/.test(sql[index - 1] || '') &&
+        !/[\w$]/.test(sql[index - 2] || '');
     } else if (character === '$') {
       const delimiterMatch = sql.slice(index).match(/^\$[A-Za-z_0-9]*\$/);
       const delimiter = delimiterMatch && delimiterMatch[0];
@@ -73,14 +81,55 @@ const hasMultipleStatements = (sql) => {
         index += delimiter.length - 1;
       }
     } else if (character === ';') {
-      return true;
+      return { multiple: true, tokens };
+    } else if (character === '(') {
+      if (depth === 0) tokens.push({ word: '(', index });
+      depth += 1;
+    } else if (character === ')') {
+      depth -= 1;
+      if (depth === 0) tokens.push({ word: ')', index });
+    } else if (depth === 0 && character === ',') {
+      tokens.push({ word: ',', index });
+    } else if (depth === 0 && /[a-z_]/i.test(character)) {
+      const word = /^[a-z_][\w$]*/i.exec(sql.slice(index))[0];
+      tokens.push({ word: word.toUpperCase(), index });
+      index += word.length - 1;
     }
   }
 
-  return false;
+  return { multiple: false, tokens };
 };
 
-router.post('/query', async (req, res) => {
+export const boundQuery = (sql, maxRows) => {
+  const { multiple, tokens } = scanStatement(sql);
+  if (multiple) {
+    const error = new Error('Only one SQL statement is allowed');
+    error.status = 400;
+    throw error;
+  }
+  const mutations = ['INSERT', 'UPDATE', 'DELETE', 'MERGE'];
+  const hasWith = tokens.length > 0 && tokens[0].word === 'WITH';
+  const command = hasWith ? tokens.find((token, index) => {
+    if (!['SELECT', ...mutations].includes(token.word) || index < 3) return false;
+    const previousWord = tokens[index - 1].word;
+    const nextWord = tokens[index + 1] && tokens[index + 1].word;
+    return previousWord === ')' || (previousWord !== ',' && nextWord !== 'AS' && nextWord !== '(');
+  }) : tokens[0];
+
+  if ((command && command.word === 'SELECT') || (hasWith && !command)) {
+    return `SELECT * FROM (${sql}\n) AS bounded_query LIMIT ${maxRows}`;
+  }
+  const hasReturning = command && tokens.some(token => token.index > command.index && token.word === 'RETURNING');
+  if (!command || !mutations.includes(command.word) || !hasReturning) return sql;
+
+  let alias = 'bounded_query';
+  while (sql.toLowerCase().includes(alias)) alias = `_${alias}`;
+  const prefix = hasWith ? `${sql.slice(0, command.index).trimEnd()}\n, ` : 'WITH ';
+  const mutation = sql.slice(command.index);
+  return `${prefix + alias} AS (${mutation}\n) SELECT * FROM ${alias} LIMIT ${maxRows}`;
+};
+
+router.post('/query', requireSession, async (req, res) => {
   let db;
   let queryResult;
   let error;
@@ -91,19 +140,7 @@ router.post('/query', async (req, res) => {
     }
 
     const sql = req.body.sql.trim().replace(/;\s*$/, '');
-    if (hasMultipleStatements(sql)) {
-      return res.status(400).json({ message: 'Only one SQL statement is allowed' });
-    }
-
-    const queryKeyword = stripLeadingComments(sql);
-    const isSelect = /^(SELECT|WITH)\b/i.test(queryKeyword);
-    const hasReturningRows = /^(INSERT|UPDATE|DELETE|MERGE)\b/i.test(queryKeyword) && /\bRETURNING\b/i.test(sql);
-    let boundedSql = sql;
-    if (isSelect) {
-      boundedSql = `SELECT * FROM (${sql}) AS bounded_query LIMIT ${maxRows}`;
-    } else if (hasReturningRows) {
-      boundedSql = `WITH bounded_query AS (${sql}) SELECT * FROM bounded_query LIMIT ${maxRows}`;
-    }
+    const boundedSql = boundQuery(sql, maxRows);
 
     db = await connectToDatabase(req);
 

@@ -3,7 +3,8 @@ import { Dispatch } from 'redux';
 import axiosClient from '../utils/axiosClient';
 import { ThunkAction } from 'redux-thunk';
 import { RootState } from '../store';
-import { getConnectionCredentials } from '../utils/credentials';
+import { expireSessionIfNeeded } from './hostActions';
+import { getConnectionGeneration, getSessionGeneration } from '../utils/sessionLifecycle';
 
 export const OPEN_TABLE_VIEW = 'OPEN_TABLE_VIEW';
 export const CLOSE_TABLE_VIEW = 'CLOSE_TABLE_VIEW';
@@ -55,6 +56,8 @@ export const fetchTableCount = (
   whereClause?: string,
 ): ThunkAction<void, RootState, unknown, any> => {
   return async (dispatch: Dispatch) => {
+    const generation = getSessionGeneration();
+    const connection = getConnectionGeneration();
     try {
       dispatch({ type: FETCH_TABLE_COUNT });
 
@@ -68,17 +71,18 @@ export const fetchTableCount = (
 
       const data = {
         database: connectionDetails.database,
-        user: connectionDetails.user,
-        password: getConnectionCredentials().password,
         sql,
       };
       const response = await axiosClient.post('/query/query', data);
 
+      if (connection !== getConnectionGeneration()) return;
       const count = response.data.rows[0].total_count;
       dispatch({ type: FETCH_TABLE_COUNT_FULFILLED, payload: count });
     } catch (error) {
+      if (connection !== getConnectionGeneration()) return;
       // Serialize the error before dispatching
       dispatch({ type: FETCH_TABLE_COUNT_REJECTED, payload: serializeError(error) });
+      expireSessionIfNeeded(error, generation, dispatch);
     }
   };
 };
@@ -92,6 +96,8 @@ export const fetchTableData = (
   whereClause?: string,
 ): ThunkAction<void, RootState, unknown, any> => {
   return async (dispatch: Dispatch) => {
+    const generation = getSessionGeneration();
+    const connection = getConnectionGeneration();
     try {
       dispatch({ type: FETCH_TABLE_DATA });
 
@@ -108,15 +114,16 @@ export const fetchTableData = (
 
       const response = await axiosClient.post('/query/query', {
         database: connectionDetails.database,
-        user: connectionDetails.user,
-        password: getConnectionCredentials().password,
         sql,
       });
 
+      if (connection !== getConnectionGeneration()) return;
       dispatch({ type: FETCH_TABLE_DATA_FULFILLED, payload: response.data });
     } catch (error) {
+      if (connection !== getConnectionGeneration()) return;
       // Serialize the error before dispatching
       dispatch({ type: FETCH_TABLE_DATA_REJECTED, payload: serializeError(error) });
+      expireSessionIfNeeded(error, generation, dispatch);
     }
   };
 };

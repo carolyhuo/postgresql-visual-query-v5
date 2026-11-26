@@ -7,6 +7,7 @@ import {
   CONNECTED,
   LOGGED_IN,
   LOGGED_OUT,
+  SESSION_EXPIRED,
   DISCONNECT_FROM_DATABASE,
   PSQL_VERSION,
   PSQL_RESERVED_KEYWORDS,
@@ -50,6 +51,7 @@ export const hostReducer: Reducer<HostType, HostActions> = (state = INITIAL_STAT
         ...state,
         database: '',
         connected: false,
+        connecting: false,
       };
     }
     case CONNECT_ERROR: {
@@ -70,12 +72,17 @@ export const hostReducer: Reducer<HostType, HostActions> = (state = INITIAL_STAT
       return {
         ...state,
         loggedIn: true,
+        connecting: false,
+        error: '',
       };
     }
+    case SESSION_EXPIRED:
     case LOGGED_OUT: {
       return {
         ...state,
         loggedIn: false,
+        connected: false,
+        connecting: false,
       };
     }
     case CONNECTING: {

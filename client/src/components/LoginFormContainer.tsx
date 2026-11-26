@@ -29,6 +29,7 @@ const LoginForm: React.FC<LoginFormProps> = ({ language, handleSubmit, handleCha
             className="form-control"
             id="userName"
             name="user"
+            autoComplete="username"
             placeholder={translations[languageCode].loginForm.usernamePh}
             value={user}
             onChange={handleChange}
@@ -39,7 +40,7 @@ const LoginForm: React.FC<LoginFormProps> = ({ language, handleSubmit, handleCha
           <Input
             required
             type="password"
-            autoComplete="on"
+            autoComplete="current-password"
             className="form-control"
             id="password"
             name="password"
@@ -77,6 +78,7 @@ const LoginFormContainer: React.FC = () => {
   const handleSubmit = (e: React.FormEvent<HTMLFormElement>) => {
     e.preventDefault();
     dispatch(logIn({ user, password }));
+    setPassword('');
   };
 
   const handleChange = (e: React.ChangeEvent<HTMLInputElement>) => {

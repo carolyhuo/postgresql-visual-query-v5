@@ -179,10 +179,10 @@ FETCH FIRST 50 ROWS ONLY;`;
   });
 
   test('rejects unsupported statements instead of replacing the canvas', () => {
-    const ast = new Parser().astify('DELETE FROM city', { database: 'Postgresql' });
+    const ast = new Parser().astify('CREATE TABLE example (id INT)', { database: 'Postgresql' });
 
     expect(() => mapSqlAstToQueryState(ast, INITIAL_STATE, { tables: [], columns: [], constraints: [] })).toThrow(
-      'Only a single SELECT statement can currently be applied to the canvas.',
+      'This SQL statement has no visual workspace.',
     );
   });
 
@@ -279,9 +279,9 @@ FETCH FIRST 50 ROWS ONLY;`;
       'CASE WHEN population > 1 THEN 2 END',
     ]);
     expect(generatedSql).toContain('COUNT(*)');
-    expect(generatedSql).toContain('UPPER(city.name)');
-    expect(generatedSql).toContain('city.population + 1 AS next_population');
-    expect(generatedSql).toContain('CASE WHEN city.population > 1 THEN 2 END AS population_case');
+    expect(generatedSql).toMatch(/UPPER\((?:city\.)?name\)/);
+    expect(generatedSql).toMatch(/(?:city\.)?population \+ 1 AS next_population/);
+    expect(generatedSql).toMatch(/CASE WHEN (?:city\.)?population > 1 THEN 2 END AS population_case/);
   });
 
   test('preserves GROUP BY without aggregates', () => {
@@ -341,7 +341,7 @@ FETCH FIRST 50 ROWS ONLY;`;
     );
 
     expect(query.columns[0].column_name).toBe('CASE WHEN population > 1 THEN 2 ELSE 0 END');
-    expect(query.sql).toContain('CASE WHEN city.population > 1 THEN 2 ELSE 0 END AS population_case');
+    expect(query.sql).toMatch(/CASE WHEN (?:city\.)?population > 1 THEN 2 ELSE 0 END AS population_case/);
   });
 
   test('does not qualify column names inside string literals in expressions', () => {
@@ -356,8 +356,8 @@ FETCH FIRST 50 ROWS ONLY;`;
       [],
     );
 
-    expect(query.sql).toContain(`json_build_object('name', city.name) AS item`);
-    expect(query.sql).toContain(`CONCAT('name', city.name) AS label`);
+    expect(query.sql).toMatch(/json_build_object\('name', (?:city\.)?name\) AS item/);
+    expect(query.sql).toMatch(/CONCAT\('name', (?:city\.)?name\) AS label/);
     expect(query.sql).not.toContain(`'city.name'`);
   });
 

@@ -1,8 +1,8 @@
-import axios from 'axios';
-import axiosClient from '../utils/axiosClient';
-import { LOGGED_IN } from './hostActions';
 import { Dispatch } from 'redux';
-import { clearConnectionCredentials, setConnectionCredentials } from '../utils/credentials';
+import axiosClient from '../utils/axiosClient';
+import { clearWorkspace, errorMessage, errorResponse, expireSessionIfNeeded, LOGGED_IN } from './hostActions';
+import { beginSessionChange, getConnectionGeneration, getSessionGeneration, invalidateConnection, setSessionUser } from '../utils/sessionLifecycle';
+import type { AppDispatch, RootState } from '../store';
 
 export const ADD_TABLES = 'ADD_TABLES';
 export const ADD_COLUMNS = 'ADD_COLUMNS';
@@ -17,38 +17,29 @@ export const CONNECTING = 'CONNECTING';
 export const ADD_DATABASES = 'ADD_DATABASES';
 
 export const connectToDatabase =
-  (state: { database: string; user: string; password: string }) =>
-  async (dispatch: Dispatch): Promise<void> => {
+  (database: string) =>
+  async (dispatch: Dispatch, getState: () => RootState): Promise<void> => {
+    const generation = getSessionGeneration();
+    const connection = invalidateConnection();
     dispatch({ type: CONNECTING });
-
-    const hostInfo = {
-      database: state.database,
-      user: state.user,
-      password: state.password,
-    };
-
-    axios
-      .all([
-        axiosClient.post('/database/tables', hostInfo),
-        axiosClient.post('/database/columns', hostInfo),
-        axiosClient.post('/database/constraints', hostInfo),
-      ])
-      .then(
-        axios.spread((tables, columns, constraints) => {
-          dispatch({ type: ADD_TABLES, payload: tables.data.rows });
-          dispatch({ type: ADD_COLUMNS, payload: columns.data.rows });
-          dispatch({ type: ADD_CONSTRAINTS, payload: constraints.data.rows });
-          dispatch({ type: CONNECTED });
-          dispatch({
-            type: UPDATE_HOST,
-            payload: { database: hostInfo.database, user: hostInfo.user },
-          });
-        }),
-      )
-      .catch((error) => {
-        console.log(error.toString());
-        dispatch({ type: CONNECT_ERROR, payload: error.toString() });
-      });
+    try {
+      const params = { database };
+      const [tables, columns, constraints] = await Promise.all([
+        axiosClient.post('/database/tables', params),
+        axiosClient.post('/database/columns', params),
+        axiosClient.post('/database/constraints', params),
+      ]);
+      if (connection !== getConnectionGeneration()) return;
+      dispatch({ type: ADD_TABLES, payload: tables.data.rows });
+      dispatch({ type: ADD_COLUMNS, payload: columns.data.rows });
+      dispatch({ type: ADD_CONSTRAINTS, payload: constraints.data.rows });
+      dispatch({ type: UPDATE_HOST, payload: { database, user: getState().host.user } });
+      dispatch({ type: CONNECTED });
+    } catch (error) {
+      if (connection === getConnectionGeneration() && !expireSessionIfNeeded(error, generation, dispatch)) {
+        dispatch({ type: CONNECT_ERROR, payload: errorMessage(error) });
+      }
+    }
   };
 
 export const changeSelectedSchema = (schema: string) => ({
@@ -62,56 +53,58 @@ export const search = (expr: string) => ({
 });
 
 export const fetchAvailableDatabases =
-  (state: { user: string; password: string; database: string }) =>
-  async (dispatch: Dispatch): Promise<any> => {
+  () =>
+  async (dispatch: Dispatch): Promise<void> => {
+    const generation = getSessionGeneration();
     try {
-      const data = {
-        user: state.user,
-        password: state.password,
-        database: state.database,
-      };
-      const response = await axiosClient.post('/database/databases', data);
-      if (response.data.rows.length > 0) {
-        dispatch({ type: LOGGED_IN });
-        dispatch({ type: UPDATE_HOST, payload: { database: data.database, user: data.user } });
-        const availableDatabases = response.data.rows.map((row: { Name: string }) => row.Name);
-        dispatch({ type: ADD_DATABASES, payload: availableDatabases });
-      }
-      return response.data;
+      const response = await axiosClient.post('/database/databases', {});
+      if (generation !== getSessionGeneration()) return;
+      const availableDatabases = response.data.rows.map((row: { Name: string }) => row.Name);
+      dispatch({ type: ADD_DATABASES, payload: availableDatabases });
     } catch (error) {
-      console.log('error', error);
-      // @ts-ignore
-      dispatch({ type: CONNECT_ERROR, payload: error.toString() });
-      // @ts-ignore
-      return error.toString();
+      if (!expireSessionIfNeeded(error, generation, dispatch)) {
+        dispatch({ type: CONNECT_ERROR, payload: errorMessage(error) });
+      }
+    }
+  };
+
+const acceptSession = (user: string, dispatch: Dispatch, getState: () => RootState) => {
+  const saved = getState().host;
+  setSessionUser(user);
+  if (saved.user && saved.user !== user) clearWorkspace(dispatch);
+  const database = saved.user === user ? saved.database : '';
+  dispatch({ type: UPDATE_HOST, payload: { user, database } });
+  dispatch({ type: LOGGED_IN });
+  return database;
+};
+
+export const restoreSession =
+  () =>
+  async (dispatch: AppDispatch, getState: () => RootState): Promise<void> => {
+    const generation = getSessionGeneration();
+    try {
+      const response = await axiosClient.get('/database/session', { timeout: 8000 });
+      if (generation !== getSessionGeneration()) return;
+      const database = acceptSession(response.data.user, dispatch, getState);
+      if (database) await dispatch(connectToDatabase(database));
+    } catch (error) {
+      if (generation === getSessionGeneration() && errorResponse(error)?.status !== 401) {
+        dispatch({ type: CONNECT_ERROR, payload: errorMessage(error) });
+      }
     }
   };
 
 export const logIn =
-  (state: { user: string; password: string }) =>
-  async (dispatch: Dispatch): Promise<any> => {
-    clearConnectionCredentials();
+  (credentials: { user: string; password: string }) =>
+  async (dispatch: AppDispatch, getState: () => RootState): Promise<void> => {
+    const generation = beginSessionChange();
+    dispatch({ type: CONNECTING });
     try {
-      const data = {
-        user: state.user,
-        password: state.password,
-        database: '',
-      };
-      const response = await axiosClient.post('/database/login', data);
-      if (response.data.connected) {
-        setConnectionCredentials({ user: data.user, password: data.password });
-        dispatch({ type: UPDATE_HOST, payload: { user: data.user, database: data.database } });
-        dispatch({ type: LOGGED_IN });
-      } else {
-        clearConnectionCredentials();
-      }
-      return response.data;
+      const response = await axiosClient.post('/database/login', credentials);
+      if (generation !== getSessionGeneration()) return;
+      const database = acceptSession(response.data.user, dispatch, getState);
+      if (database) await dispatch(connectToDatabase(database));
     } catch (error) {
-      clearConnectionCredentials();
-      console.log('error', error);
-      // @ts-ignore
-      dispatch({ type: CONNECT_ERROR, payload: error.toString() });
-      // @ts-ignore
-      return error.toString();
+      if (generation === getSessionGeneration()) dispatch({ type: CONNECT_ERROR, payload: errorMessage(error) });
     }
   };

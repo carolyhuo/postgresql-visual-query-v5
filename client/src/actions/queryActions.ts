@@ -5,7 +5,8 @@ import { ThunkAction, ThunkDispatch } from 'redux-thunk';
 import { createCteTable } from '../utils/cteTableUtils';
 import { buildCtePreviewSql } from '../utils/queryBuilder';
 import { validateSql } from '../utils/validateQuery';
-import { getConnectionCredentials } from '../utils/credentials';
+import { expireSessionIfNeeded, errorMessage } from './hostActions';
+import { getConnectionGeneration, getSessionGeneration } from '../utils/sessionLifecycle';
 import {
   AddColumnAction,
   AddTableAction,
@@ -100,9 +101,10 @@ export const generateSql = (): ThunkAction<void, RootState, unknown, QueryAction
   });
 };
 
-export const regenerateSql = () => (dispatch: ThunkDispatch<RootState, unknown, QueryActions>) => {
-  dispatch(generateSql());
-};
+export const regenerateSql = () =>
+  (dispatch: ThunkDispatch<RootState, unknown, QueryActions>, getState: () => RootState) => {
+    if (getState().query.sqlDraft === undefined) dispatch(generateSql());
+  };
 export const addColumn =
   (data: AddColumnAction['payload']) => (dispatch: ThunkDispatch<RootState, unknown, QueryActions>) => {
     dispatch({ type: ADD_COLUMN, payload: data });
@@ -212,13 +214,14 @@ export const queryAction = (state: any) => ({
   type: ADD_RESULT,
   payload: axiosClient.post('/query/query', {
     database: state.database,
-    user: state.user,
-    password: state.password,
     sql: state.sql,
   }),
 });
 
-export const query = (state: any) => async (dispatch: Dispatch<QueryActions>) => {
+export const query = (state: { database: string; sql: string; maxRows?: number; isCtePreview?: boolean }) =>
+  async (dispatch: Dispatch) => {
+  const generation = getSessionGeneration();
+  const connection = getConnectionGeneration();
   try {
     dispatch({ type: QUERYING });
 
@@ -226,12 +229,11 @@ export const query = (state: any) => async (dispatch: Dispatch<QueryActions>) =>
     // This avoids syntax errors with LIMIT clause
     const response = await axiosClient.post('/query/query', {
       database: state.database,
-      user: state.user,
-      password: state.password,
       sql: state.sql,
       maxRows: state.maxRows ?? 1000,
     });
 
+    if (connection !== getConnectionGeneration()) return;
     dispatch({
       type: ADD_RESULT_FULFILLED,
       payload: {
@@ -240,7 +242,9 @@ export const query = (state: any) => async (dispatch: Dispatch<QueryActions>) =>
       },
     });
   } catch (error) {
-    dispatch({ type: ADD_RESULT_REJECTED, payload: error as string });
+    if (connection !== getConnectionGeneration()) return;
+    dispatch({ type: ADD_RESULT_REJECTED, payload: errorMessage(error) });
+    expireSessionIfNeeded(error, generation, dispatch);
   }
 };
 
@@ -257,7 +261,7 @@ export const executeCtePreview =
     }
 
     const sql = buildCtePreviewSql(queryState, [...(state.queries || []), queryState]);
-    const isValid = validateSql(sql);
+    const isValid = validateSql(sql, 'select');
     dispatch(updateValidity(isValid));
     if (!isValid) {
       return;
@@ -266,8 +270,6 @@ export const executeCtePreview =
     await dispatch(
       query({
         database: state.host.database,
-        user: state.host.user,
-        password: getConnectionCredentials().password,
         sql,
         maxRows: 50,
         isCtePreview: true,

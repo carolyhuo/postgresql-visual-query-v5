@@ -4,30 +4,27 @@ import { query, updateValidity } from '../actions/queryActions';
 import { translations } from '../utils/translations';
 import { validateSql } from '../utils/validateQuery';
 import { useAppDispatch, useAppSelector } from '../hooks';
-import { getConnectionCredentials } from '../utils/credentials';
 
 export const QueryButton: React.FC = () => {
   const dispatch = useAppDispatch();
   const queryState = useAppSelector((state) => state.query);
-  const sql = queryState.sql;
+  const sql = queryState.sqlDraft ?? queryState.sql;
   const language = useAppSelector((state) => state.settings.language);
   const querying = queryState.querying;
   const isCteTab = Boolean(queryState.activeTab && queryState.activeTab !== 'main');
-  const hostDetails = useAppSelector((state) => ({
-    database: state.host.database,
-    user: state.host.user,
-  }));
+  const database = useAppSelector((state) => state.host.database);
 
   const handleOnClick = () => {
-    const isValid = validateSql(sql);
+    const ownCtes = Boolean(queryState.ctes?.length);
+    const expectedType = queryState.queryType === 'UPDATE' ? 'update' : 'select';
+    const isValid = validateSql(sql, ownCtes ? expectedType : undefined);
 
     dispatch(updateValidity(isValid));
 
     if (isValid) {
       dispatch(
         query({
-          ...hostDetails,
-          password: getConnectionCredentials().password,
+          database,
           sql,
         }),
       );

@@ -2,40 +2,14 @@ import React, { useState, useEffect } from 'react';
 import { Button, Modal, ModalHeader, ModalBody, ModalFooter, Table, Alert, FormGroup, Label, Input } from 'reactstrap';
 import { FontAwesomeIcon } from '@fortawesome/react-fontawesome';
 import { translations } from '../utils/translations';
-import { QueryType } from '../types/queryTypes';
-import { LanguageType } from '../types/settingsType';
-import { useAppDispatch, useAppSelector } from '../hooks';
-import { setActiveQuery } from '../actions/queryActions';
-import { Node, Viewport } from '@xyflow/react';
-import { updateQueries } from '../actions/queriesActions';
+import { useAppDispatch, useAppSelector, useAppStore } from '../hooks';
+import { restoreQueryWorkspace } from '../actions/queriesActions';
+import { closeAllTableViews } from '../actions/tableViewActions';
+import {
+  getSavedWorkspace, getSavedWorkspaces, readWorkspaceFile, restoreWorkspaceFlows, SavedWorkspaceInfo, WorkspaceBackup,
+} from '../utils/workspaceBackup';
 
-interface SavedFlowState {
-  nodes: Node[];
-  viewport: Viewport;
-}
-
-interface DatabaseInfo {
-  database: string;
-  user: string;
-}
-
-interface SavedQueryData {
-  activeQuery: QueryType;
-  allQueries: QueryType[];
-  flowState: SavedFlowState | null;
-  allQueryFlowStates?: Record<number, SavedFlowState>;
-  databaseInfo: DatabaseInfo;
-}
-
-interface SavedQueryMetadata {
-  key: string;
-  name: string;
-  type: string;
-  timestamp: string;
-  activeQueryId: number;
-  hasFlowState: boolean;
-  database: string;
-}
+type SelectedWorkspace = { name: string } & ({ key: string } | { backup: WorkspaceBackup });
 
 interface LoadQueryButtonProps {
   className?: string;
@@ -44,13 +18,14 @@ interface LoadQueryButtonProps {
 export const LoadQueryButton: React.FC<LoadQueryButtonProps> = ({ className }) => {
   const [modalOpen, setModalOpen] = useState<boolean>(false);
   const [confirmModalOpen, setConfirmModalOpen] = useState<boolean>(false);
-  const [selectedQuery, setSelectedQuery] = useState<{ key: string; name: string } | null>(null);
-  const [savedQueries, setSavedQueries] = useState<SavedQueryMetadata[]>([]);
+  const [selectedQuery, setSelectedQuery] = useState<SelectedWorkspace | null>(null);
+  const [savedQueries, setSavedQueries] = useState<SavedWorkspaceInfo[]>([]);
   const [error, setError] = useState<string | null>(null);
   const [showAllDatabases, setShowAllDatabases] = useState<boolean>(false);
 
   const dispatch = useAppDispatch();
-  const language = useAppSelector((state) => state.settings.language) as LanguageType;
+  const store = useAppStore();
+  const language = useAppSelector((state) => state.settings.language);
   const hostInfo = useAppSelector((state) => state.host);
 
   // Load saved queries when modal is opened
@@ -62,16 +37,16 @@ export const LoadQueryButton: React.FC<LoadQueryButtonProps> = ({ className }) =
 
   const loadSavedQueries = () => {
     try {
-      const queries = JSON.parse(localStorage.getItem('savedQueries') || '[]');
+      const queries = getSavedWorkspaces();
 
       // Filter queries by current database if not showing all
       const filteredQueries = showAllDatabases
         ? queries
-        : queries.filter((q: SavedQueryMetadata) => q.database === hostInfo.database);
+        : queries.filter((q: SavedWorkspaceInfo) => q.database === hostInfo.database);
 
       setSavedQueries(
         filteredQueries.sort(
-          (a: SavedQueryMetadata, b: SavedQueryMetadata) =>
+          (a: SavedWorkspaceInfo, b: SavedWorkspaceInfo) =>
             new Date(b.timestamp).getTime() - new Date(a.timestamp).getTime(),
         ),
       );
@@ -106,77 +81,36 @@ export const LoadQueryButton: React.FC<LoadQueryButtonProps> = ({ className }) =
 
   const handleLoadQuery = () => {
     if (!selectedQuery) return;
-
+    const text = translations[language.code].loadQuery;
     try {
-      const queryData = localStorage.getItem(`query-${selectedQuery.key}`);
-      if (queryData) {
-        const parsedData = JSON.parse(queryData) as SavedQueryData;
-        const { activeQuery, allQueries, flowState, allQueryFlowStates, databaseInfo } = parsedData;
-
-        // Check if the saved query is from the current database
-        if (databaseInfo.database !== hostInfo.database) {
-          const warningMessage = translations[language.code].loadQuery.warningDifferentDatabase
-            .replace('{0}', databaseInfo.database)
-            .replace('{1}', hostInfo.database);
-
-          setError(warningMessage);
-          return;
-        }
-
-        // Load the active query
-        dispatch(setActiveQuery(activeQuery));
-
-        // Update all other queries
-        allQueries.forEach((query) => {
-          if (query.id !== activeQuery.id) {
-            dispatch(updateQueries(query, activeQuery.id));
-          }
-        });
-
-        // Save flow state to sessionStorage if available
-        if (flowState) {
-          try {
-            // Save flow state for active query
-            sessionStorage.setItem(`flow-state-${activeQuery.id}`, JSON.stringify(flowState));
-
-            // Also save flow states for all other queries if available
-            if (allQueryFlowStates) {
-              Object.entries(allQueryFlowStates).forEach(([queryId, queryFlowState]) => {
-                const flowStateKey = `flow-state-${queryId}`;
-                sessionStorage.setItem(flowStateKey, JSON.stringify(queryFlowState));
-              });
-            } else {
-              // Fallback to old behavior for backward compatibility
-              // Also check if there are flow states for other queries in the saved data
-              allQueries.forEach((query) => {
-                // If this is not the active query, we need to manually create a flow state for it
-                if (query.id !== activeQuery.id) {
-                  // Create a new flow state based on the active query's flow state
-                  const newFlowState = {
-                    nodes: flowState.nodes.map((node) => {
-                      // The ID format is "table-{table.id}" not "table-{query.id}-{something}"
-                      // so we don't need to modify the node IDs, just use them as is
-                      return { ...node };
-                    }),
-                    viewport: flowState.viewport,
-                  };
-
-                  // Save this new flow state
-                  sessionStorage.setItem(`flow-state-${query.id}`, JSON.stringify(newFlowState));
-                }
-              });
-            }
-          } catch (err) {
-            console.warn('Unable to save flow state to sessionStorage:', err);
-          }
-        }
-
+      const backup = 'backup' in selectedQuery ? selectedQuery.backup : getSavedWorkspace(selectedQuery.key);
+      if (!backup) throw new Error('Saved workspace is missing.');
+      if (backup.databaseInfo.database !== hostInfo.database) {
+        setError(text.warningDifferentDatabase.replace('{0}', backup.databaseInfo.database).replace('{1}', hostInfo.database));
         setConfirmModalOpen(false);
-        toggleModal();
-      } else {
-        setError(translations[language.code].loadQuery.errorLoading);
+        return;
       }
-    } catch (err) {
+      restoreWorkspaceFlows(backup, store.getState());
+      dispatch(restoreQueryWorkspace(backup.activeQuery, backup.allQueries));
+      dispatch(closeAllTableViews());
+      setConfirmModalOpen(false);
+      setModalOpen(false);
+    } catch {
+      setConfirmModalOpen(false);
+      setError(text.errorLoading);
+    }
+  };
+
+  const importFile = async (event: React.ChangeEvent<HTMLInputElement>) => {
+    const file = event.target.files?.[0];
+    event.target.value = '';
+    if (!file) return;
+    try {
+      const backup = await readWorkspaceFile(file);
+      setError(null);
+      setSelectedQuery({ name: file.name, backup });
+      setConfirmModalOpen(true);
+    } catch {
       setError(translations[language.code].loadQuery.errorLoading);
     }
   };
@@ -190,8 +124,8 @@ export const LoadQueryButton: React.FC<LoadQueryButtonProps> = ({ className }) =
         const updatedQueries = savedQueries.filter((q) => q.key !== key);
 
         // Update the full saved queries list
-        const allSavedQueries = JSON.parse(localStorage.getItem('savedQueries') || '[]');
-        const updatedAllQueries = allSavedQueries.filter((q: SavedQueryMetadata) => q.key !== key);
+        const allSavedQueries = getSavedWorkspaces();
+        const updatedAllQueries = allSavedQueries.filter((q: SavedWorkspaceInfo) => q.key !== key);
         localStorage.setItem('savedQueries', JSON.stringify(updatedAllQueries));
 
         // Remove the individual query data
@@ -234,6 +168,11 @@ export const LoadQueryButton: React.FC<LoadQueryButtonProps> = ({ className }) =
               <Input type="checkbox" checked={showAllDatabases} onChange={toggleShowAllDatabases} />
               {translations[language.code].loadQuery.showAllDatabases.replace('{0}', hostInfo.database)}
             </Label>
+          </FormGroup>
+
+          <FormGroup>
+            <Label for="workspace-import-file">{translations[language.code].databaseSwitch.importFile}</Label>
+            <Input id="workspace-import-file" type="file" accept=".json,application/json" onChange={importFile} />
           </FormGroup>
 
           {savedQueries.length === 0 ? (

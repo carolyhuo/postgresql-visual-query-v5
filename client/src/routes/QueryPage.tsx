@@ -67,7 +67,7 @@ import TableNode from '../components/TableNode';
 // @ts-ignore - component will be created later
 import JoinEdge from '../components/JoinEdge';
 import { logout } from '../actions/hostActions';
-import { createCteTable, CTE_DRAG_DATA_TYPE, visibleCtes } from '../utils/cteTableUtils';
+import { createCteTable, CTE_DRAG_DATA_TYPE, recursiveCteReference, visibleCtes } from '../utils/cteTableUtils';
 import { prepareCanvasImport } from '../utils/prepareCanvasImport';
 import { splitSqlStatements } from '../utils/sqlTokens';
 import { importQueryWorkspaces } from '../actions/queriesActions';
@@ -193,7 +193,7 @@ export const QueryBuilder: React.FC<QueryBuilderProps> = ({
   const activeCteTable = activeCte
     ? mainTables.find((table) => table.table_type === 'CTE' && table.table_name === activeCte.name)
     : undefined;
-  const sql = query.sql;
+  const sql = query.sqlDraft ?? query.sql;
   const queries = useAppSelector((state) => state.queries);
   const databaseMetadata = useAppSelector((state) => state.database);
   const [applySqlFeedback, setApplySqlFeedback] = useState<{ type: 'success' | 'danger'; message: string } | null>(
@@ -333,7 +333,8 @@ export const QueryBuilder: React.FC<QueryBuilderProps> = ({
         return;
       }
       const scope = activeCte ? visibleCtes(query, false) : [];
-      if (activeCte?.recursive) scope.push({ ...activeCte, search: undefined, cycle: undefined });
+      const self = recursiveCteReference(query);
+      if (self) scope.push(self);
       const mappedQuery = prepareCanvasImport(statements[0], cleanSlateQuery, metadata, queries || [], scope);
       if (activeCte) {
         if (mappedQuery.queryType !== 'SELECT') throw new Error('CTE workspaces only accept SELECT statements.');

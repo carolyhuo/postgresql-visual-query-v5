@@ -51,7 +51,9 @@ import {
   UPDATE_ACTIVE_CTE_FROM_CANVAS,
 } from '../actions/queryActions';
 import { buildQuery } from '../utils/queryBuilder';
-import { IMPORT_QUERY_WORKSPACES, ImportQueryWorkspacesAction } from '../actions/queriesActions';
+import {
+  IMPORT_QUERY_WORKSPACES, ImportQueryWorkspacesAction, RESTORE_QUERY_WORKSPACE, RestoreQueryWorkspaceAction,
+} from '../actions/queriesActions';
 import { QueryType } from '../types/queryTypes';
 import { QueryActions } from '../types/actions/queryActionTypes';
 import { Reducer } from 'redux';
@@ -152,6 +154,7 @@ const switchActiveTab = (state: QueryType, targetTabId: string): QueryType => {
     tables: _.cloneDeep(targetWorkspace?.tables || []),
     using: targetWorkspace?.using || [],
     where: targetWorkspace?.where || [],
+    sqlDraft: targetWorkspace.sqlDraft,
   };
 
   return {
@@ -201,8 +204,12 @@ const removeCteTableReferences = (query: QueryType, cteName: string): QueryType 
 const removeAllCteTableReferences = (query: QueryType, ctes: QueryType['ctes'] = []) =>
   ctes.reduce((cleanedQuery, cte) => removeCteTableReferences(cleanedQuery, cte.name), query);
 
-export const queryReducer: Reducer<QueryType, QueryActions | ImportQueryWorkspacesAction> = (state = INITIAL_STATE, action: QueryActions | ImportQueryWorkspacesAction) => {
+type QueryReducerAction = QueryActions | ImportQueryWorkspacesAction | RestoreQueryWorkspaceAction;
+
+export const queryReducer: Reducer<QueryType, QueryReducerAction> = (state = INITIAL_STATE, action) => {
   switch (action.type) {
+    case RESTORE_QUERY_WORKSPACE:
+      return { ...INITIAL_STATE, ...action.payload.active };
     case IMPORT_QUERY_WORKSPACES:
       return action.payload.first;
     case SET_ACTIVE_QUERY: {
@@ -213,6 +220,7 @@ export const queryReducer: Reducer<QueryType, QueryActions | ImportQueryWorkspac
         ...state,
         ...activeQuery,
         withRecursive: Boolean(activeQuery.withRecursive),
+        sqlDraft: activeQuery.sqlDraft,
         queryName,
       };
     }
@@ -978,12 +986,13 @@ export const queryReducer: Reducer<QueryType, QueryActions | ImportQueryWorkspac
         const mainQueryBackup = state.activeTab && state.activeTab !== 'main' && state.mainQueryBackup
           ? { ...state.mainQueryBackup, sql, result: null, error: null }
           : state.mainQueryBackup;
-        return { ...state, sql, error: null, mainQueryBackup };
+        return { ...state, sql, sqlDraft: undefined, error: null, mainQueryBackup };
       } catch (error) {
         console.error('Error generating SQL:', error);
         return {
           ...state,
           sql: '',
+          sqlDraft: undefined,
           error: error instanceof Error ? error.message : 'An error occurred while generating the query',
         };
       }
@@ -992,6 +1001,7 @@ export const queryReducer: Reducer<QueryType, QueryActions | ImportQueryWorkspac
       return {
         ...state,
         sql: action.payload,
+        sqlDraft: action.payload,
       };
     }
     case ADD_RESULT_REJECTED: {

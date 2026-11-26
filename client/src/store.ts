@@ -21,7 +21,7 @@ const saveToSessionStorage = (state: any) => {
 };
 
 // Function to load state from session storage
-const loadFromSessionStorage = () => {
+export const loadFromSessionStorage = () => {
   try {
     const serializedState = sessionStorage.getItem('state');
     if (!serializedState) {
@@ -32,8 +32,10 @@ const loadFromSessionStorage = () => {
     if (state?.host) {
       state.host.loggedIn = false;
       state.host.connected = false;
-      state.host.database = '';
+      state.host.connecting = false;
+      state.host.error = '';
     }
+    if (state?.query) state.query.querying = false;
     return state;
   } catch (e) {
     console.error('Could not load state:', e);

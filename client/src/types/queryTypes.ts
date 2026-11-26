@@ -30,6 +30,7 @@ export type QueryType = {
   setResult?: { orderBy: string[]; limit: number | null; offset: number; withTies?: boolean };
   parenthesizedSetOperand?: boolean;
   sql: string;
+  sqlDraft?: string;
   subqueryId: number;
   subquerySql: string;
   tables: QueryTableType[];

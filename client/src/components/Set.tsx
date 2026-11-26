@@ -11,7 +11,7 @@ import { removeSet, updateSet } from '../actions/queryActions';
 import { getCorrectQueryName } from '../utils/getCorrectQueryName';
 import { SetType, QueryType } from '../types/queryTypes';
 import { translations } from '../utils/translations';
-import { visibleCtes } from '../utils/cteTableUtils';
+import { recursiveCteReference, visibleCtes } from '../utils/cteTableUtils';
 import { prepareCanvasImport } from '../utils/prepareCanvasImport';
 import { buildSetOperandSql } from '../utils/queryBuilder';
 import { INITIAL_STATE } from '../reducers/queryReducer';
@@ -54,13 +54,17 @@ export const Set: React.FC<SetProps> = ({ id, set, index, queryName, queryId }) 
 
   const applyOperand = () => {
     try {
+      const ctes = visibleCtes(query);
+      const self = recursiveCteReference(query);
+      if (self) ctes.push(self);
       const operand = prepareCanvasImport(
         operandSql,
         { ...INITIAL_STATE, id: -1, queryName: `${queryName} ${set.type}` },
         database,
         queries,
-        visibleCtes(query),
+        ctes,
       );
+      if (operand.queryType !== 'SELECT') throw new Error('Set operands must be SELECT statements.');
       dispatch(updateSet({
         ...set,
         query: operand,
@@ -93,7 +97,7 @@ export const Set: React.FC<SetProps> = ({ id, set, index, queryName, queryId }) 
   }, [set.subqueryId, dispatch, queries, set.subquerySql]);
 
   const selectedQuery = queries.find((query: QueryType) => query.id === set.subqueryId);
-  const selectedQueryId = selectedQuery ? selectedQuery.id : 0;
+  const selectedQueryId = set.query ? 'operand' : selectedQuery?.id ?? '';
 
   const handleTypeChange = (e: React.ChangeEvent<HTMLInputElement>) => {
     e.preventDefault();
@@ -195,7 +199,8 @@ export const Set: React.FC<SetProps> = ({ id, set, index, queryName, queryId }) 
                               value={selectedQueryId}
                               onChange={handleQueryChange}
                             >
-                              <option value="">{translations[language.code].queryBuilder.setQuery}</option>
+                              <option value="">{labels.setQuery}</option>
+                              {set.query && <option value="operand" disabled>{labels.setOperandSql}</option>}
                               {queries.map((query: QueryType) => (
                                 <option key={`set-${id}-query-${query.id}`} value={query.id}>
                                   {getCorrectQueryName(language, query.queryName, query.id)}

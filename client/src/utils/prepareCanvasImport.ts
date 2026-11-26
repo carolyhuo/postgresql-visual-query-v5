@@ -32,5 +32,5 @@ export const prepareCanvasImport = (
     throw new Error(`Could not verify generated SQL: ${message}`);
   }
   assertCanvasImportPreserved(original, generatedAst);
-  return { ...candidate, sql: generated };
+  return { ...candidate, sql: generated, sqlDraft: undefined };
 };

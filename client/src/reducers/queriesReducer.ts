@@ -2,6 +2,8 @@ import _ from 'lodash';
 import {
   ADD_QUERY,
   IMPORT_QUERY_WORKSPACES,
+  RESTORE_QUERY_WORKSPACE,
+  RestoreQueryWorkspaceAction,
   ImportQueryWorkspacesAction,
   COPY_QUERY,
   DELETE_QUERIES,
@@ -15,8 +17,10 @@ import { QueriesActions } from '../types/actions/queriesActionTypes';
 
 const INIT_QUERIES_STATE = _.cloneDeep(INITIAL_STATE);
 
-export const queriesReducer: Reducer<QueryType[], QueriesActions | ImportQueryWorkspacesAction> = (state = [], action) => {
+export const queriesReducer: Reducer<QueryType[], QueriesActions | ImportQueryWorkspacesAction | RestoreQueryWorkspaceAction> = (state = [], action) => {
   switch (action.type) {
+    case RESTORE_QUERY_WORKSPACE:
+      return action.payload.inactive;
     case IMPORT_QUERY_WORKSPACES: {
       const { previous, rest } = action.payload;
       return [...state.filter((query) => query.id !== previous.id), previous, ...rest];

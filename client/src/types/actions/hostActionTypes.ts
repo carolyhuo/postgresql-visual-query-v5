@@ -7,6 +7,7 @@ import {
   CONNECT_TO_DATABASE,
   LOGGED_IN,
   LOGGED_OUT,
+  SESSION_EXPIRED,
   PSQL_VERSION,
   UPDATE_HOST,
   PSQL_RESERVED_KEYWORDS,
@@ -82,6 +83,7 @@ export type HostActions =
   | ConnectingAction
   | LoggedInAction
   | LoggedOutAction
+  | { type: typeof SESSION_EXPIRED }
   | ConnectToDatabaseAction
   | PsqlReservedKeywordsAction
   | PsqlVersionAction;

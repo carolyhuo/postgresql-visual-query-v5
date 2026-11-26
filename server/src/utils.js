@@ -20,19 +20,17 @@ const connectToDatabase = (req) => {
   const data = {
     host: process.env.DATABASE_HOST,
     port: process.env.DATABASE_PORT,
-    user: req.body.user,
-    password: req.body.password,
+    ...req.databaseCredentials,
     database: req.body.database
   };
 
   return connect(data);
 };
 
-export const connectToPostgres = (req) => {
+export const connectToPostgres = (credentials) => {
   const data = {
     database: 'postgres',
-    user: req.body.user,
-    password: req.body.password,
+    ...credentials,
     host: process.env.DATABASE_HOST,
     port: process.env.DATABASE_PORT
   };
