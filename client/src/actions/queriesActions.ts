@@ -21,3 +21,10 @@ export const updateQueries = (lastQuery: QueryType, activeQueryId: number) => ({
 export const deleteQueries = () => ({ type: DELETE_QUERIES });
 
 export const removeMainFromQueries = () => ({ type: REMOVE_MAIN_FROM_QUERIES });
+
+export const IMPORT_QUERY_WORKSPACES = 'IMPORT_QUERY_WORKSPACES';
+export const importQueryWorkspaces = (previous: QueryType, first: QueryType, rest: QueryType[]) => ({
+  type: IMPORT_QUERY_WORKSPACES,
+  payload: { previous, first, rest },
+} as const);
+export type ImportQueryWorkspacesAction = ReturnType<typeof importQueryWorkspaces>;

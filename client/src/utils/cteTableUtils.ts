@@ -152,6 +152,8 @@ const refreshDependentQuery = (query: QueryType, replacements: ReadonlyMap<strin
         const expressions = [
           column.column_name === column.column_name_original ? '' : column.column_name,
           column.column_filter,
+          column.column_value,
+          ...(column.column_filters || []).map((filter) => filter.filter),
           column.column_aggregate_arguments,
           column.aggregate_filter,
           column.window_function_arguments,
@@ -165,7 +167,9 @@ const refreshDependentQuery = (query: QueryType, replacements: ReadonlyMap<strin
         (condition.main_table.id === table.id && condition.main_column === oldName) ||
         (condition.secondary_table.id === table.id && condition.secondary_column === oldName),
       ));
-      if (usedByColumn || usedByJoin) {
+      const usedBySource = (query.using || []).some((item) => item.main_table.id === table.id &&
+        item.conditions.some((condition) => condition.main_column === oldName));
+      if (usedByColumn || usedByJoin || usedBySource) {
         throw new Error(`Column "${oldName}" from CTE "${table.table_name}" is still used in "${query.queryName}".`);
       }
     });
@@ -193,6 +197,9 @@ const refreshDependentQuery = (query: QueryType, replacements: ReadonlyMap<strin
         secondary_table: refreshedTables.get(condition.secondary_table.id) || condition.secondary_table,
       })),
     })),
+    using: (query.using || []).map((item) => ({
+      ...item, main_table: refreshedTables.get(item.main_table.id) || item.main_table,
+    })),
     sets: (query.sets || []).map((set) => set.query
       ? { ...set, query: refreshDependentQuery(set.query, visibleReplacements) }
       : set),
@@ -207,8 +214,12 @@ export const replaceCteAndRefreshDependents = (
   const replacements = new Map<string, CTEType>();
   const updatedCtes = ctes.map((cte) => {
     if (cte.id === replacement.id) {
-      replacements.set(cte.name, replacement);
-      return replacement;
+      const self = replacement.recursive
+        ? new Map([[replacement.name, { ...replacement, search: undefined, cycle: undefined }]])
+        : new Map<string, CTEType>();
+      const revised = { ...replacement, query: refreshDependentQuery(replacement.query, self) };
+      replacements.set(cte.name, revised);
+      return revised;
     }
     if (!replacements.size) return cte;
     const refreshed = { ...cte, query: refreshDependentQuery(cte.query, replacements) };

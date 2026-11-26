@@ -1091,35 +1091,65 @@ const mutationLiteral = (value: unknown): string => {
   throw new Error('Mutation values must be literals, NULL or DEFAULT for canvas import.');
 };
 
-const mapMutation = (ast: AstRecord, template: QueryType, metadata: SqlCanvasMetadata): QueryType => {
+const mapMutation = (
+  ast: AstRecord, template: QueryType, metadata: SqlCanvasMetadata, quotedIdentifiers: ReadonlySet<string>,
+): QueryType => {
   const type = readString(ast.type);
   const source = Array.isArray(ast.table) && ast.table.length === 1 ? readRecord(ast.table[0]) : null;
-  if (!source || source.as || ast.with || ast.using || ast.partition || ast.conflict || ast.orderby || ast.limit ||
-      (type === 'update' && ast.from) || (type === 'delete' && (!Array.isArray(ast.from) || ast.from.length !== 1))) {
-    throw new Error('Canvas import supports mutations with one target table and no WITH, FROM or USING sources.');
+  const update = type === 'update';
+  if (!source || (!update && (source.as || ast.with)) || ast.using || ast.partition || ast.conflict ||
+      ast.orderby || ast.limit || (type === 'delete' && (!Array.isArray(ast.from) || ast.from.length !== 1))) {
+    throw new Error('This mutation shape cannot be represented on the canvas.');
   }
-  const tableName = readString(source.table);
-  const { tables } = mapFromTables([source], metadata, [], new Set(), () => {
-    throw new Error('A mutation target must be a table.');
+  const from = update && Array.isArray(ast.from) ? ast.from.map(readRecord) : [];
+  if (from.some((item) => !item?.table || item.join || item.expr)) {
+    throw new Error('UPDATE FROM sources must be named tables or CTEs.');
+  }
+  const { ctes, withRecursive } = mapCteDefinitions(ast.with, template, metadata, [], quotedIdentifiers);
+  const { tables } = mapFromTables([source, ...from], metadata, ctes, quotedIdentifiers, () => {
+    throw new Error('A mutation source must be a table or CTE.');
   });
-  const table = tables[0];
-  if (!table?.columns.length) throw new Error('Cannot resolve mutation target "' + tableName + '".');
+  const [table, ...fromTables] = tables;
+  if (!table?.columns.length || table.table_type === 'CTE') throw new Error('Cannot resolve mutation target table.');
+  if (fromTables.some((item) => !item.columns.length)) throw new Error('Cannot resolve an UPDATE FROM source.');
+  const tableRef = (item: QueryTableType) => item.table_alias || item.table_name;
+  if (new Set(tables.map(tableRef)).size !== tables.length) throw new Error('UPDATE table names or aliases must be unique.');
   const query: QueryType = {
     ...template, queryType: type.toUpperCase(), activeTab: 'main', tables, columns: [],
-    joins: [], ctes: [], sets: [], using: [], where: [], mainQueryBackup: null, selectStateBackup: null,
+    joins: [], ctes, withRecursive, sets: [], using: fromTables.map((item) => ({
+      id: item.id, main_table: item, conditions: [],
+    })), where: [], mainQueryBackup: null, selectStateBackup: null,
     returning: false, fromQuery: false, rows: 1, filterRows: 1, distinct: false, explicitGrouping: false,
     limit: false, offset: 0, withTies: false, setResult: undefined, parenthesizedSetOperand: false,
-    lastTableId: 1, lastColumnId: 0, sql: '', result: null, error: null, querying: false,
+    lastTableId: Math.max(...tables.map((item) => item.id)), lastColumnId: 0, sql: '', result: null, error: null, querying: false,
   };
-  const columnFor = (name: string, qualifier?: string) => {
-    if (qualifier && qualifier !== tableName) throw new Error('All mutation columns must belong to the target table.');
-    const existing = query.columns.find((column) => column.column_name === name);
+  const resolveRef = (ref: { column: string; table: string }) => {
+    const matches = tables.filter((item) => (!ref.table || ref.table === tableRef(item)) &&
+      item.columns.some((column) => column.column_name === ref.column));
+    if (matches.length !== 1) throw new Error('Cannot resolve mutation column "' + ref.column + '" uniquely.');
+    return matches[0];
+  };
+  const columnFor = (name: string, owner = table) => {
+    const existing = query.columns.find((column) => column.column_name === name && column.table_id === owner.id);
     if (existing) return existing;
-    const sourceColumn = table.columns.find((column) => column.column_name === name);
+    const sourceColumn = owner.columns.find((column) => column.column_name === name);
     if (!sourceColumn) throw new Error('Cannot resolve mutation column "' + name + '".');
     const column = { ...sourceColumn, id: query.columns.length + 1, display_in_query: true, value_enabled: false };
     query.columns.push(column);
     return column;
+  };
+  const renderValue = (value: unknown): string => {
+    const ref = readColumnReference(value);
+    if (ref) {
+      const owner = resolveRef(ref);
+      return quoteIdentifier(tableRef(owner)) + '.' + quoteIdentifier(ref.column);
+    }
+    const expression = readRecord(value);
+    const operator = readString(expression?.operator);
+    if (expression?.type === 'binary_expr' && ['+', '-', '*', '/', '%', '||'].includes(operator)) {
+      return '(' + renderValue(expression.left) + ' ' + operator + ' ' + renderValue(expression.right) + ')';
+    }
+    return mutationLiteral(value);
   };
 
   if (type === 'insert') {
@@ -1149,9 +1179,10 @@ const mapMutation = (ast: AstRecord, template: QueryType, metadata: SqlCanvasMet
     ast.set.forEach((item) => {
       const ref = readColumnReference(item);
       if (!ref) throw new Error('UPDATE requires simple column assignments for canvas import.');
-      const column = columnFor(ref.column, ref.table);
+      if (ref.table && ref.table !== tableRef(table)) throw new Error('SET requires a target table column.');
+      const column = columnFor(ref.column);
       if (column.value_enabled) throw new Error('Duplicate UPDATE columns cannot be imported.');
-      column.column_value = mutationLiteral(readRecord(item)?.value);
+      column.column_value = renderValue(readRecord(item)?.value);
       column.value_enabled = true;
     });
   }
@@ -1162,26 +1193,46 @@ const mapMutation = (ast: AstRecord, template: QueryType, metadata: SqlCanvasMet
       const ref = readColumnReference(condition.left);
       const operator = readString(condition.operator);
       if (!ref || !['=', '<>', '!=', '<', '>', '<=', '>=', 'IS', 'IS NOT'].includes(operator)) {
-        throw new Error('Canvas mutation filters require simple comparisons with a column.');
+        throw new Error('Canvas mutation filters require a comparison with a column.');
       }
-      const column = columnFor(ref.column, ref.table);
+      const owner = resolveRef(ref);
+      const right = readColumnReference(condition.right);
+      if (update && rows.length === 1 && operator === '=' && right) {
+        const rightTable = resolveRef(right);
+        const sourceTable = owner.id === table.id ? rightTable : owner;
+        const join = query.using.find((item) => item.main_table.id === sourceTable.id);
+        if (join && (owner.id === table.id || rightTable.id === table.id)) {
+          join.conditions.push({
+            id: join.conditions.length, secondary_table: table,
+            secondary_column: owner.id === table.id ? ref.column : right.column,
+            main_column: owner.id === table.id ? right.column : ref.column,
+          });
+          return;
+        }
+      }
+      const column = columnFor(ref.column, owner);
       if (column.column_filters.some((item) => item.id === id && item.filter)) {
         throw new Error('Canvas mutation filters support one comparison per column in each criteria row.');
       }
       column.column_filters = column.column_filters.filter((item) => item.id !== id);
-      column.column_filters.push({ id, filter: operator + ' ' + mutationLiteral(condition.right) });
+      column.column_filters.push({ id, filter: operator + ' ' + (update ? renderValue(condition.right) : mutationLiteral(condition.right)) });
     }));
   }
+
   const returning = readRecord(ast.returning)?.columns;
   if (Array.isArray(returning)) {
-    if (returning.length === 1 && (returning[0] === '*' || readColumnReference(returning[0])?.column === '*')) {
+    const wildcard = returning.length === 1 ? readColumnReference(returning[0]) : null;
+    if (returning.length === 1 && (returning[0] === '*' || wildcard?.column === '*')) {
+      if (wildcard?.table && wildcard.table !== tableRef(table)) throw new Error('RETURNING * must refer to the target table.');
       query.returning = true;
     } else {
       returning.forEach((item) => {
         const ref = readColumnReference(item);
         if (!ref || ref.column === '*' || readRecord(item)?.as) throw new Error('RETURNING requires unaliased columns.');
         const before = query.columns.length;
-        const column = columnFor(ref.column, ref.table);
+        const owner = resolveRef(ref);
+        if (owner.id !== table.id) throw new Error('RETURNING columns must belong to the mutation target.');
+        const column = columnFor(ref.column, owner);
         if (column.returning) throw new Error('Duplicate RETURNING columns cannot be imported.');
         column.returning = true;
         column.returningOnly = query.columns.length > before;
@@ -1210,7 +1261,7 @@ export const mapSqlAstToQueryState = (
   if (statements.length !== 1) throw new Error('Only one SQL statement can be applied to a workspace.');
   const [statement] = statements;
   if (!isSelect(statement)) {
-    if (mutationTypes.includes(statement.type)) return mapMutation(statement as unknown as AstRecord, template, metadata);
+    if (mutationTypes.includes(statement.type)) return mapMutation(statement as unknown as AstRecord, template, metadata, quotedIdentifiers);
     throw new Error('This SQL statement has no visual workspace.');
   }
   return mapSelect(statement, template, metadata, template.id, template.queryName, inheritedCtes, quotedIdentifiers);
@@ -1383,25 +1434,7 @@ export const assertCanvasImportPreserved = (input: AST | AST[], output: AST | AS
     }
     if (!same(caseSignature(left), caseSignature(right))) fail('the CASE expressions');
 
-    const originalCtes = left.with || [];
-    const generatedCtes = right.with || [];
-    if (originalCtes.length !== generatedCtes.length) fail('the WITH definitions');
-    originalCtes.forEach((cte, index) => {
-      const generated = generatedCtes[index];
-      const names = (entry: unknown) => {
-        const columns = readRecord(entry)?.columns;
-        return Array.isArray(columns) ? columns.map((column) => readColumnName(readRecord(column)?.column)) : [];
-      };
-      if (cte.name.value !== generated.name.value || !same(names(cte), names(generated)) ||
-          readRecord(cte)?.canvasMaterialization !== readRecord(generated)?.canvasMaterialization) {
-        fail(`the definition or output column names of CTE "${cte.name.value}"`);
-      }
-      const selectBody = (entry: typeof cte) => asSelect(readRecord(entry.stmt)?.ast ?? entry.stmt);
-      const originalBody = selectBody(cte);
-      const generatedBody = selectBody(generated);
-      if (originalBody && generatedBody) checkSelect(originalBody, generatedBody);
-      else fail(`the definition of CTE "${cte.name.value}"`);
-    });
+    checkCteDefinitions(left.with, right.with);
 
     const nextSelect = (select: Select) => asSelect(Object.entries(select).find(([key]) => key === '_next')?.[1]);
     const originalSet = nextSelect(left);
@@ -1414,6 +1447,26 @@ export const assertCanvasImportPreserved = (input: AST | AST[], output: AST | AS
     if (originalSet && generatedSet) checkSelect(originalSet, generatedSet);
   };
 
+  const checkCteDefinitions = (left: unknown, right: unknown) => {
+    const originalCtes = Array.isArray(left) ? left.map(readRecord) : [];
+    const generatedCtes = Array.isArray(right) ? right.map(readRecord) : [];
+    if (originalCtes.length !== generatedCtes.length) fail('the WITH definitions');
+    originalCtes.forEach((cte, index) => {
+      const generated = generatedCtes[index];
+      const signature = (entry: AstRecord | null) => [
+        readRecord(entry?.name)?.value,
+        Array.isArray(entry?.columns) ? entry?.columns.map((column: unknown) => readColumnName(readRecord(column)?.column)) : [],
+        Boolean(entry?.recursive), entry?.canvasMaterialization, entry?.canvasSearch, entry?.canvasCycle,
+      ];
+      const name = readRecord(cte?.name)?.value;
+      if (!same(signature(cte), signature(generated))) fail('the definition or output names of CTE "' + name + '"');
+      const originalBody = asSelect(readRecord(cte?.stmt)?.ast ?? cte?.stmt);
+      const generatedBody = asSelect(readRecord(generated?.stmt)?.ast ?? generated?.stmt);
+      if (originalBody && generatedBody) checkSelect(originalBody, generatedBody);
+      else fail('the definition of CTE "' + name + '"');
+    });
+  };
+
   const single = (value: AST | AST[]) => Array.isArray(value) && value.length === 1 ? value[0] : value;
   const originalStatement = readRecord(single(input));
   const generatedStatement = readRecord(single(output));
@@ -1421,17 +1474,27 @@ export const assertCanvasImportPreserved = (input: AST | AST[], output: AST | AS
     const signature = (statement: AstRecord) => {
       const targets = Array.isArray(statement.table) ? statement.table : [];
       const returning = readRecord(statement.returning)?.columns;
-      const conditions = statement.where ? toDisjunctiveRows(statement.where)
-        .map((row) => row.map((condition) => JSON.stringify(predicateSignature(condition))).sort()).sort() : [];
+      const conditions = statement.where ? toDisjunctiveRows(statement.where).map((row) => row.map((condition) => {
+        const left = predicateSignature(condition.left);
+        const right = predicateSignature(condition.right);
+        const sides = [JSON.stringify(left), JSON.stringify(right)];
+        if (condition.operator === '=') sides.sort();
+        return JSON.stringify([condition.operator, sides]);
+      }).sort()).sort() : [];
+      const tables = (items: unknown[]) => items.map((item) => {
+        const ref = readRecord(item);
+        return [ref?.table, ref?.as ?? null];
+      });
       const assignments = Array.isArray(statement.set) ? statement.set.map((item) => [
-        readColumnReference(item)?.column, readRecord(item)?.value,
+        readColumnReference(item)?.column, predicateSignature(readRecord(item)?.value),
       ]) : null;
-      return [statement.type, targets.map((target) => readRecord(target)?.table),
+      return [statement.type, tables(targets), statement.type === 'update' && Array.isArray(statement.from) ? tables(statement.from) : [],
         Array.isArray(statement.columns) ? statement.columns.map((column) => readRecord(column)?.value) : null,
         statement.values ?? null, assignments, conditions,
         Array.isArray(returning) ? returning.map((item) => readColumnReference(item)?.column || item) : null];
     };
     if (!same(signature(originalStatement), signature(generatedStatement))) fail('the mutation statement');
+    checkCteDefinitions(originalStatement.with, generatedStatement.with);
     return;
   }
   const original = asSelect(input);

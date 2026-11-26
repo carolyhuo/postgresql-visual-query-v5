@@ -50,7 +50,8 @@ import {
   SET_ACTIVE_TAB,
   UPDATE_ACTIVE_CTE_FROM_CANVAS,
 } from '../actions/queryActions';
-import { buildQuery, buildDeleteQuery, buildInsertQuery, buildUpdateQuery } from '../utils/queryBuilder';
+import { buildQuery } from '../utils/queryBuilder';
+import { IMPORT_QUERY_WORKSPACES, ImportQueryWorkspacesAction } from '../actions/queriesActions';
 import { QueryType } from '../types/queryTypes';
 import { QueryActions } from '../types/actions/queryActionTypes';
 import { Reducer } from 'redux';
@@ -62,6 +63,7 @@ export const INITIAL_STATE: QueryType = {
   activeTab: 'main',
   columns: [],
   ctes: [],
+  withRecursive: false,
   defaultValue: 'DEFAULT',
   distinct: false,
   offset: 0,
@@ -199,8 +201,10 @@ const removeCteTableReferences = (query: QueryType, cteName: string): QueryType 
 const removeAllCteTableReferences = (query: QueryType, ctes: QueryType['ctes'] = []) =>
   ctes.reduce((cleanedQuery, cte) => removeCteTableReferences(cleanedQuery, cte.name), query);
 
-export const queryReducer: Reducer<QueryType, QueryActions> = (state = INITIAL_STATE, action: QueryActions) => {
+export const queryReducer: Reducer<QueryType, QueryActions | ImportQueryWorkspacesAction> = (state = INITIAL_STATE, action: QueryActions | ImportQueryWorkspacesAction) => {
   switch (action.type) {
+    case IMPORT_QUERY_WORKSPACES:
+      return action.payload.first;
     case SET_ACTIVE_QUERY: {
       const activeQuery = _.cloneDeep(action.payload);
       const { queryName } = activeQuery;
@@ -208,6 +212,7 @@ export const queryReducer: Reducer<QueryType, QueryActions> = (state = INITIAL_S
       return {
         ...state,
         ...activeQuery,
+        withRecursive: Boolean(activeQuery.withRecursive),
         queryName,
       };
     }
@@ -738,6 +743,8 @@ export const queryReducer: Reducer<QueryType, QueryActions> = (state = INITIAL_S
       };
     }
     case UPDATE_USING: {
+      const index = state.using.findIndex((item) => item.id === action.payload.using.id);
+      if (index < 0) return state;
       const using = _.cloneDeep(state.using);
 
       if (action.payload.newTable) {
@@ -773,9 +780,7 @@ export const queryReducer: Reducer<QueryType, QueryActions> = (state = INITIAL_S
           table.table_alias = `${table.table_name}_${index}`;
         }
 
-        if (action.payload.using.id > -1 && action.payload.using.id < state.using.length) {
-          using[action.payload.using.id] = action.payload.using;
-        }
+        using[index] = { ...action.payload.using, main_table: table };
 
         return {
           ...state,
@@ -785,18 +790,8 @@ export const queryReducer: Reducer<QueryType, QueryActions> = (state = INITIAL_S
         };
       }
 
-      if (action.payload.using.id > -1 && action.payload.using.id < state.using.length) {
-        using[action.payload.using.id] = action.payload.using;
-
-        return {
-          ...state,
-          using,
-        };
-      }
-      return {
-        ...state,
-        using,
-      };
+      using[index] = action.payload.using;
+      return { ...state, using };
     }
     case REMOVE_USING: {
       const filteredUsing = state.using.filter((using) => using.id !== action.payload.id);
@@ -978,43 +973,12 @@ export const queryReducer: Reducer<QueryType, QueryActions> = (state = INITIAL_S
     }
     case GENERATE_SQL: {
       try {
-        if (state.queryType === 'SELECT') {
-          const selectSql = buildQuery({ data: state, queries: action.payload.queries });
-          const mainQueryBackup = state.activeTab && state.activeTab !== 'main' && state.mainQueryBackup
-            ? { ...state.mainQueryBackup, sql: selectSql, result: null, error: null }
-            : state.mainQueryBackup;
-          return {
-            ...state,
-            sql: selectSql,
-            error: null,
-            mainQueryBackup,
-          };
-        }
-        if (state.queryType === 'DELETE') {
-          const deleteSql = buildDeleteQuery(state);
-          return {
-            ...state,
-            sql: deleteSql,
-            error: null,
-          };
-        }
-        if (state.queryType === 'INSERT') {
-          const insertSql = buildInsertQuery(state);
-          return {
-            ...state,
-            sql: insertSql,
-            error: null,
-          };
-        }
-        if (state.queryType === 'UPDATE') {
-          const updateSql = buildUpdateQuery(state);
-          return {
-            ...state,
-            sql: updateSql,
-            error: null,
-          };
-        }
-        return state;
+        if (!['SELECT', 'DELETE', 'INSERT', 'UPDATE'].includes(state.queryType)) return state;
+        const sql = buildQuery({ data: state, queries: action.payload.queries });
+        const mainQueryBackup = state.activeTab && state.activeTab !== 'main' && state.mainQueryBackup
+          ? { ...state.mainQueryBackup, sql, result: null, error: null }
+          : state.mainQueryBackup;
+        return { ...state, sql, error: null, mainQueryBackup };
       } catch (error) {
         console.error('Error generating SQL:', error);
         return {

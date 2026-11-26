@@ -18,7 +18,7 @@
 
 import * as _ from 'lodash';
 import squel, { JoinMixin } from 'squel';
-import { QueryColumnType, JoinType, QueryTableType, QueryType, SetType } from '../types/queryTypes';
+import { CTEType, QueryColumnType, JoinType, QueryTableType, QueryType, SetType } from '../types/queryTypes';
 import { ReservedKeywordType } from '../types/hostTypes';
 import { sqlTokens, topLevelSqlTokens } from './sqlTokens';
 
@@ -1354,6 +1354,40 @@ const getQueryForSql = (data: QueryType): QueryType => {
   };
 };
 
+export const renderRecursiveCteClauses = (cte: CTEType): string[] => {
+  const clauses: string[] = [];
+  if (cte.search) {
+    const { order, columns, output } = cte.search;
+    clauses.push('SEARCH ' + order + ' FIRST BY ' + columns.map(quoteIdentifier).join(', ') +
+      ' SET ' + quoteIdentifier(output));
+  }
+  if (cte.cycle) {
+    const { columns, mark, path, markValues } = cte.cycle;
+    clauses.push('CYCLE ' + columns.map(quoteIdentifier).join(', ') + ' SET ' + quoteIdentifier(mark) +
+      (markValues ? ' TO ' + markValues.cycle + ' DEFAULT ' + markValues.normal : '') +
+      ' USING ' + quoteIdentifier(path));
+  }
+  return clauses;
+};
+
+const buildWithClause = (data: QueryType, queries: QueryType[]): string => {
+  const definitions = (data.ctes || []).filter((cte) => cte?.name?.trim() && (
+    cte.query?.tables?.length || cte.query?.columns?.some((column) => column.display_in_query)
+  ));
+  if (!definitions.length) return '';
+  const recursive = data.withRecursive || definitions.some((cte) => cte.recursive);
+  const parts = definitions.map((cte) => {
+    const body = buildQuery({ data: cte.query, queries }).trim().replace(/;$/, '');
+    const indented = body.split('\n').map((line) => '  ' + line).join('\n');
+    const names = cte.columnAliases?.length ? '(' + cte.columnAliases.map(quoteIdentifier).join(', ') + ')' : '';
+    const modifier = cte.materialization ? ' ' + cte.materialization : '';
+    const clauses = renderRecursiveCteClauses(cte);
+    return quoteIdentifier(cte.name.trim()) + names + ' AS' + modifier + ' (\n' + indented + '\n)' +
+      (clauses.length ? '\n' + clauses.join('\n') : '');
+  });
+  return (recursive ? 'WITH RECURSIVE ' : 'WITH ') + parts.join(',\n') + '\n';
+};
+
 /**
  * Main query builder function that orchestrates the creation of a complete SELECT query
  * @param data The query configuration object
@@ -1372,7 +1406,7 @@ export const buildQuery = ({
 }): string => {
   const queryData = getQueryForSql(data);
   if (queryData.queryType === 'INSERT') return buildInsertQuery(queryData);
-  if (queryData.queryType === 'UPDATE') return buildUpdateQuery(queryData);
+  if (queryData.queryType === 'UPDATE') return buildWithClause(queryData, queries) + buildUpdateQuery(queryData);
   if (queryData.queryType === 'DELETE') return buildDeleteQuery(queryData);
   const query = squelPostgres.select({
     useAsForTableAliasNames: true,
@@ -1428,23 +1462,7 @@ export const buildQuery = ({
     mainSelectSql = `${paginate(query.toString() + setQueryString + order, localLimit, queryData.offset || 0, queryData.withTies)};`;
   }
 
-  const cteStrings = (queryData.ctes || [])
-    .filter((cte) => cte?.name?.trim() && (
-      cte.query?.tables?.length || cte.query?.columns?.some((column) => column.display_in_query)
-    ))
-    .map((cte) => {
-      const innerSql = buildQuery({ data: cte.query, queries }).trim().replace(/;$/, '');
-      const indentedSql = innerSql
-        .split('\n')
-        .map((line) => `  ${line}`)
-        .join('\n');
-      const names = cte.columnAliases?.length ? `(${cte.columnAliases.map(quoteIdentifier).join(', ')})` : '';
-      const modifier = cte.materialization ? ` ${cte.materialization}` : '';
-      return `${quoteIdentifier(cte.name.trim())}${names} AS${modifier} (\n${indentedSql}\n)`;
-    });
-
-  const withClause = cteStrings.length > 0 ? `WITH ${cteStrings.join(',\n')}\n` : '';
-  return `${withClause}${mainSelectSql}`.replace(/\bOUTER JOIN\b/g, 'FULL OUTER JOIN');
+  return (buildWithClause(queryData, queries) + mainSelectSql).replace(/\bOUTER JOIN\b/g, 'FULL OUTER JOIN');
 };
 
 export const buildActiveQuerySql = (data: QueryType, queries: QueryType[]): string => {
@@ -1470,6 +1488,13 @@ export const buildCtePreviewSql = (data: QueryType, queries: QueryType[]): strin
   const ctes = data.ctes || [];
   const activeWorkspace = _.omit(data, ['ctes', 'activeTab', 'mainQueryBackup']);
   const priorCtes = ctes.slice(0, activeIndex);
+  const activeCte = ctes[activeIndex];
+  if (activeCte.recursive) {
+    const preview = { ...activeWorkspace, ctes: [...priorCtes, { ...activeCte, query: {
+      ...activeCte.query, ...activeWorkspace, activeTab: 'main', mainQueryBackup: null,
+    } }] };
+    return buildWithClause(preview, queries) + 'SELECT * FROM ' + quoteIdentifier(activeCte.name) + ' LIMIT 50;';
+  }
   const previewQuery = {
     ...activeWorkspace,
     activeTab: 'main',
@@ -1535,7 +1560,7 @@ const addFilterToQueryNew = (data: QueryType) => {
       if (filter.filter.length > 0 && !column.returningOnly) {
         filterList.push({
           id: filter.id,
-          filter: `${quoteIdentifier(column.table_name)}.${quoteIdentifier(column.column_name)} ${filter.filter}`,
+          filter: `${quoteIdentifier(column.table_alias || column.table_name)}.${quoteIdentifier(column.column_name)} ${filter.filter}`,
         });
       }
     });
@@ -1574,7 +1599,9 @@ const getUsingTables = (data: QueryType) => {
   const usingTables: string[] = [];
 
   usings.forEach((using) => {
-    usingTables.push(formatTableReference(using.main_table));
+    const table = using.main_table;
+    usingTables.push(formatTableReference(table) +
+      (table.table_alias ? ' AS ' + quoteIdentifier(table.table_alias) : ''));
   });
 
   return usingTables;
@@ -1593,7 +1620,7 @@ const getUsingConditions = (data: QueryType) => {
   usings.forEach((using) => {
     using.conditions.forEach((condition) => {
       usingConditions.push(
-        `${quoteIdentifier(condition.secondary_table.table_name)}.${quoteIdentifier(condition.secondary_column)} = ${quoteIdentifier(using.main_table.table_name)}.${quoteIdentifier(condition.main_column)}`,
+        `${quoteIdentifier(condition.secondary_table.table_alias || condition.secondary_table.table_name)}.${quoteIdentifier(condition.secondary_column)} = ${quoteIdentifier(using.main_table.table_alias || using.main_table.table_name)}.${quoteIdentifier(condition.main_column)}`,
       );
     });
   });
@@ -1618,7 +1645,7 @@ const addReturningToQuery = (data: QueryType) => {
       if (column.column_alias && column.column_alias.length > 0) {
         returningColumns.push(quoteIdentifier(column.column_alias));
       } else {
-        returningColumns.push(`${quoteIdentifier(column.table_name)}.${quoteIdentifier(column.column_name)}`);
+        returningColumns.push(`${quoteIdentifier(column.table_alias || column.table_name)}.${quoteIdentifier(column.column_name)}`);
       }
     }
   });
@@ -1776,22 +1803,18 @@ export const buildUpdateQuery = (data: QueryType) => {
     separator: '\n',
   });
 
-  query.table(formatTableReference(data.tables[0]));
+  const target = data.tables[0];
+  query.table(formatTableReference(target) + (target.table_alias ? ' AS ' + quoteIdentifier(target.table_alias) : ''));
 
   addUpdateValuesToQuery(data, query);
 
-  const usingTables = getUsingTables(data);
-  const usingConditions = getUsingConditions(data);
-
-  return `${`${
-    query.toString() +
-    (usingTables.length > 0
-      ? `\nFROM ${usingTables.join(', ')}\n` +
-        'WHERE ' +
-        `(${usingConditions.join(' AND ')})` +
-        (addFilterToQueryNew(data).length > 0 ? ` AND ${addFilterToQueryNew(data)}` : '')
-      : addFilterToQueryNew(data).length > 0
-        ? `\nWHERE ${addFilterToQueryNew(data)}`
-        : '')
-  }\n${addReturningToQuery(data).length > 0 ? `RETURNING ${addReturningToQuery(data)}` : ''}`};`;
+  const sources = getUsingTables(data);
+  const filters = getUsingConditions(data);
+  const targetFilters = addFilterToQueryNew(data);
+  if (targetFilters) filters.push(targetFilters);
+  const returning = addReturningToQuery(data);
+  return query.toString() +
+    (sources.length ? '\nFROM ' + sources.join(', ') : '') +
+    (filters.length ? '\nWHERE ' + filters.join(' AND ') : '') +
+    (returning ? '\nRETURNING ' + returning : '') + ';';
 };

@@ -7,11 +7,13 @@ import { CTEType } from '../types/queryTypes';
 
 const QueryCteTabs: React.FC = () => {
   const dispatch = useAppDispatch();
-  const { ctes, language, activeTab, queryType } = useAppSelector((state) => ({
+  const { ctes, language, activeTab, queryType, updateSources } = useAppSelector((state) => ({
     ctes: state.query.ctes || [],
     language: state.settings.language,
     activeTab: state.query.activeTab || 'main',
     queryType: state.query.queryType,
+    updateSources: (state.query.mainQueryBackup || state.query).queryType === 'UPDATE'
+      ? (state.query.mainQueryBackup || state.query).using : [],
   }));
   const text = translations[language.code].queryBuilder;
   const [isCreateModalOpen, setCreateModalOpen] = useState(false);
@@ -20,7 +22,7 @@ const QueryCteTabs: React.FC = () => {
   const normalizedCteName = cteName.trim().replace(/\s+/g, '_');
   const isCteNameValid = /^[a-zA-Z_][a-zA-Z0-9_]*$/.test(normalizedCteName);
 
-  if (queryType !== 'SELECT') {
+  if (queryType !== 'SELECT' && queryType !== 'UPDATE') {
     return null;
   }
 
@@ -75,6 +77,7 @@ const QueryCteTabs: React.FC = () => {
             type="button"
             className={`btn btn-sm rounded-0 ${activeTab === cte.id ? 'btn-secondary' : 'btn-light'}`}
             aria-label={`${text.closeCteTab}: ${cte.name}`}
+            disabled={updateSources.some((item) => item.main_table.table_name === cte.name && !item.main_table.table_schema)}
             title={`${text.closeCteTab}: ${cte.name}`}
             onClick={(event) => handleRemoveCte(event, cte)}
           >

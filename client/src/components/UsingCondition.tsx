@@ -27,7 +27,7 @@ export const UsingCondition: React.FC<UsingConditionProps> = ({ using, condition
   const handleMainColumnChange = (e: React.ChangeEvent<HTMLInputElement>) => {
     e.preventDefault();
 
-    const value: ColumnValue = JSON.parse(e.target.value);
+    const value: ColumnValue = e.target.value ? JSON.parse(e.target.value) : { id: condition.id, column_name: '' };
 
     const updatedCondition = {
       ..._.cloneDeep(condition),
@@ -55,13 +55,9 @@ export const UsingCondition: React.FC<UsingConditionProps> = ({ using, condition
   const handleSecondaryColumnChange = (e: React.ChangeEvent<HTMLInputElement>) => {
     e.preventDefault();
 
-    const value: ColumnValue = JSON.parse(e.target.value);
+    const value: ColumnValue = e.target.value ? JSON.parse(e.target.value) : { id: condition.id, column_name: '' };
 
-    const secondaryTable = {
-      table_alias: '',
-      table_name: tables[0].table_name,
-      table_schema: '',
-    };
+    const secondaryTable = tables[0];
 
     const updatedCondition = {
       ..._.cloneDeep(condition),
@@ -110,9 +106,11 @@ export const UsingCondition: React.FC<UsingConditionProps> = ({ using, condition
       <div className="col-auto">
         <InputGroup size="sm">
           <InputGroupAddon addonType="prepend">
-            <InputGroupText>{using.main_table.table_name}</InputGroupText>
+            <InputGroupText>{using.main_table.table_alias || using.main_table.table_name}</InputGroupText>
           </InputGroupAddon>
-          <CustomInput type="select" id="main_table_columns" onChange={handleMainColumnChange} defaultValue="">
+          <CustomInput type="select" id={'from-' + using.id + '-source-' + condition.id}
+            onChange={handleMainColumnChange}
+            value={condition.main_column ? JSON.stringify({ id: condition.id, column_name: condition.main_column }) : ''}>
             <option key={`${condition.id}-main-column-null`} value="">
               {translations[language.code].queryBuilder.joinConditionMainColumn}
             </option>
@@ -137,15 +135,15 @@ export const UsingCondition: React.FC<UsingConditionProps> = ({ using, condition
       <div className="col-auto">
         <InputGroup size="sm">
           <InputGroupAddon addonType="prepend">
-            <InputGroupText>{tables[0].table_name}</InputGroupText>
+            <InputGroupText>{tables[0].table_alias || tables[0].table_name}</InputGroupText>
           </InputGroupAddon>
           <CustomInput
             bsSize="sm"
             type="select"
-            id="secondary_table_columns"
+            id={'from-' + using.id + '-target-' + condition.id}
             className="text-secondary"
             onChange={handleSecondaryColumnChange}
-            defaultValue=""
+            value={condition.secondary_column ? JSON.stringify({ id: condition.id, column_name: condition.secondary_column }) : ''}
           >
             <option key={`${condition.id}-secondary-column-null`} value="">
               {translations[language.code].queryBuilder.joinConditionSecondaryColumn}

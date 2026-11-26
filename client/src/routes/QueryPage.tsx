@@ -69,6 +69,9 @@ import JoinEdge from '../components/JoinEdge';
 import { logout } from '../actions/hostActions';
 import { createCteTable, CTE_DRAG_DATA_TYPE, visibleCtes } from '../utils/cteTableUtils';
 import { prepareCanvasImport } from '../utils/prepareCanvasImport';
+import { splitSqlStatements } from '../utils/sqlTokens';
+import { importQueryWorkspaces } from '../actions/queriesActions';
+import { renderRecursiveCteClauses } from '../utils/queryBuilder';
 
 export const SideBar: React.FC = () => {
   const dispatch = useAppDispatch();
@@ -305,11 +308,33 @@ export const QueryBuilder: React.FC<QueryBuilderProps> = ({
         using: [],
         where: [],
       };
-      const mappedQuery = prepareCanvasImport(sql, cleanSlateQuery, {
-        tables: databaseMetadata.tables,
-        columns: databaseMetadata.columns,
-        constraints: databaseMetadata.constraints,
-      }, queries || [], activeCte ? visibleCtes(query, false) : []);
+      const metadata = { tables: databaseMetadata.tables, columns: databaseMetadata.columns,
+        constraints: databaseMetadata.constraints };
+      const statements = splitSqlStatements(sql);
+      if (!statements.length) throw new Error('Enter at least one SQL statement.');
+      if (statements.length > 1) {
+        if (activeCte) throw new Error('Import multiple statements from the main workspace.');
+        const firstId = Math.max(query.id, ...(queries || []).map((item) => item.id)) + 1;
+        const imported = statements.map((statement, index) => {
+          const id = firstId + index;
+          try {
+            return prepareCanvasImport(statement, { ...cleanSlateQuery, id, queryName: 'Query ' + id },
+              metadata, queries || []);
+          } catch (error) {
+            throw new Error('Statement ' + (index + 1) + ': ' + (error instanceof Error ? error.message : String(error)));
+          }
+        });
+        const [first, ...rest] = imported;
+        dispatch(importQueryWorkspaces(query, first, rest));
+        setApplySqlFeedback({
+          type: 'success',
+          message: translations[language.code].queryBuilder.applyBatchSuccess.replace('{count}', String(imported.length)),
+        });
+        return;
+      }
+      const scope = activeCte ? visibleCtes(query, false) : [];
+      if (activeCte?.recursive) scope.push({ ...activeCte, search: undefined, cycle: undefined });
+      const mappedQuery = prepareCanvasImport(statements[0], cleanSlateQuery, metadata, queries || [], scope);
       if (activeCte) {
         if (mappedQuery.queryType !== 'SELECT') throw new Error('CTE workspaces only accept SELECT statements.');
         dispatch(updateActiveCteFromCanvas(mappedQuery, queries || []));
@@ -837,16 +862,18 @@ export const QueryBuilder: React.FC<QueryBuilderProps> = ({
   return (
     <div className="mt-0 pr-2">
       <NavBar />
-      {queryType !== 'SELECT' && query.ctes?.length ? (
+      {queryType !== 'SELECT' && queryType !== 'UPDATE' && query.ctes?.length ? (
         <Alert color="info" className="py-2 mb-2">
           {translations[language.code].navBar.cteDmlNotice.replace('{statementType}', queryType)}
         </Alert>
       ) : null}
-      {queryType === 'SELECT' && <QueryCteTabs />}
+      {(queryType === 'SELECT' || queryType === 'UPDATE') && <QueryCteTabs />}
       {queryType === 'SELECT' && activeCte && (
         <div className="d-flex align-items-center justify-content-between flex-wrap border rounded px-3 py-2 mb-2 bg-light">
           <div>
             <strong>{translations[language.code].queryBuilder.cteWorkspaceHeader} {activeCte.name}</strong>
+            {activeCte.recursive && <div className="small">{translations[language.code].queryBuilder.recursiveCteLabel}</div>}
+            {renderRecursiveCteClauses(activeCte).map((clause) => <div className="small" key={clause}>{clause}</div>)}
             {activeCte.materialization && <div className="small">{activeCte.materialization}</div>}
             {Boolean(activeCte.columnAliases?.length) && (
               <div className="small">
@@ -870,7 +897,7 @@ export const QueryBuilder: React.FC<QueryBuilderProps> = ({
             >
               {translations[language.code].queryBuilder.previewCte}
             </Button>
-            <Button
+            {(query.mainQueryBackup?.queryType !== 'UPDATE' || activeCteTable) && <Button
               type="button"
               size="sm"
               color="primary"
@@ -892,7 +919,7 @@ export const QueryBuilder: React.FC<QueryBuilderProps> = ({
               {activeCteTable
                 ? translations[language.code].queryBuilder.showInMain
                 : translations[language.code].queryBuilder.addCteToMain}
-            </Button>
+            </Button>}
             <Button
               type="button"
               size="sm"

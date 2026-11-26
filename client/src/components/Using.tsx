@@ -9,6 +9,7 @@ import { removeUsing, updateUsing } from '../actions/queryActions';
 import { useAppSelector, useAppDispatch } from '../hooks';
 import { LanguageType } from '../types/settingsType';
 import { DatabaseTableType, DatabaseColumnType, DatabaseConstraintType } from '../types/databaseTypes';
+import { createCteTable } from '../utils/cteTableUtils';
 import { UsingType, UsingCondition as UsingConditionType } from '../types/queryTypes';
 
 interface UsingProps {
@@ -38,6 +39,7 @@ export const Using: React.FC<UsingProps> = ({ id, using, queryId }) => {
   const lastTableId = useAppSelector((state) => state.query.lastTableId);
   const language = useAppSelector((state) => state.settings.language) as LanguageType;
   const queryType = useAppSelector((state) => state.query.queryType);
+  const ctes = useAppSelector((state) => state.query.ctes);
 
   const constructOptions = (): GroupedOptions[] => {
     const options: GroupedOptions[] = [];
@@ -68,6 +70,12 @@ export const Using: React.FC<UsingProps> = ({ id, using, queryId }) => {
           label: option,
         });
       }
+    });
+
+    if (queryType === 'UPDATE') (ctes || []).forEach((cte) => {
+      if (tables.some((table) => table.table_type === 'CTE' && table.table_name === cte.name)) return;
+      const cteTable = createCteTable(cte);
+      newTables.push({ key: cte.id, value: JSON.stringify(cteTable), label: cte.name + ' (CTE)' });
     });
 
     options.push({
@@ -154,7 +162,7 @@ export const Using: React.FC<UsingProps> = ({ id, using, queryId }) => {
 
       dispatch(updateUsing(data));
     } else {
-      const newTable = constructNewTableData(value);
+      const newTable = value.table_type === 'CTE' ? value : constructNewTableData(value);
 
       const newTableWithUsing = {
         ...updatedUsing,
@@ -218,6 +226,10 @@ export const Using: React.FC<UsingProps> = ({ id, using, queryId }) => {
                 placeholder={translations[language.code].queryBuilder.joinMainTable}
                 onChange={handleTableChange}
                 options={constructOptions()}
+                value={using.main_table.table_name ? {
+                  key: String(using.main_table.id), value: JSON.stringify(using.main_table),
+                  label: using.main_table.table_alias || using.main_table.table_name,
+                } : null}
               />
             </FormGroup>
           </div>
