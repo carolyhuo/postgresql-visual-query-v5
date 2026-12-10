@@ -15,13 +15,13 @@ const sendDatabaseError = (res, err) => {
     ETIMEDOUT: 504,
     28000: 401,
     '28P01': 401
-  }[err.code] || 500;
+  }[err.code] || err.status || 500;
   const message = {
     ENOTFOUND: 'Error: Host not found (code: ENOTFOUND)',
     ETIMEDOUT: 'Error: Connection timed out (code: ETIMEDOUT)',
     28000: 'Invalid username or password',
     '28P01': 'Invalid username or password'
-  }[err.code] || 'An unexpected error occurred';
+  }[err.code] || (err.status === 400 ? err.message : 'An unexpected error occurred');
 
   console.error('Database request failed:', err);
   if (!res.headersSent) {
@@ -119,7 +119,9 @@ router.post(
     if (queryRes.rows) {
       queryRes.rows = queryRes.rows
         .sort((a, b) => a.Name.localeCompare(b.Name))
-        .filter(row => !['postgres', 'template0', 'template1'].includes(row.Name));
+        .filter(row => (process.env.DATABASE_PILOT_NAME
+          ? row.Name === process.env.DATABASE_PILOT_NAME
+          : !['postgres', 'template0', 'template1'].includes(row.Name)));
     }
     return queryRes;
   })

@@ -96,12 +96,9 @@ const redisStore = (url, token, key) => {
 };
 
 export default () => {
-  const {
-    UPSTASH_REDIS_REST_URL: url,
-    UPSTASH_REDIS_REST_TOKEN: token,
-    SESSION_ENCRYPTION_KEY: encryptionKey,
-    VERCEL: vercel
-  } = process.env;
+  const { SESSION_ENCRYPTION_KEY: encryptionKey, VERCEL: vercel } = process.env;
+  const url = process.env.UPSTASH_REDIS_REST_URL || process.env.KV_REST_API_URL;
+  const token = process.env.UPSTASH_REDIS_REST_TOKEN || process.env.KV_REST_API_TOKEN;
 
   if (!vercel && !url && !token && !encryptionKey) return memoryStore;
   if (!url || !url.startsWith('https://') || !token || !/^[a-f0-9]{64}$/i.test(encryptionKey || '')) {
