@@ -1,18 +1,9 @@
 import { randomBytes } from 'crypto';
+import getSessionStore from './sessionStore.js'; // eslint-disable-line import/extensions
 
 const cookieName = 'visual_query_session';
 const idleLimit = 60 * 60 * 1000;
 const absoluteLimit = 12 * 60 * 60 * 1000;
-const sessions = new Map();
-
-const removeExpired = (now) => {
-  sessions.forEach((session, id) => {
-    if (session.idleUntil <= now || session.expiresAt <= now) sessions.delete(id);
-  });
-};
-
-const cleanup = setInterval(() => removeExpired(Date.now()), 60 * 1000);
-cleanup.unref();
 
 const cookieOptions = () => ({
   httpOnly: true,
@@ -32,11 +23,13 @@ const sessionId = (req) => {
   return id && /^[a-f0-9]{64}$/.test(id) ? id : undefined;
 };
 
-export const startSession = (req, res, credentials) => {
-  sessions.delete(sessionId(req));
+export const startSession = async (req, res, credentials) => {
+  const store = getSessionStore();
+  const previousId = sessionId(req);
+  if (previousId) await store.delete(previousId);
   const now = Date.now();
   const id = randomBytes(32).toString('hex');
-  sessions.set(id, { credentials, idleUntil: now + idleLimit, expiresAt: now + absoluteLimit });
+  await store.set(id, { credentials, expiresAt: now + absoluteLimit }, now + idleLimit);
   res.cookie(cookieName, id, cookieOptions());
 };
 
@@ -45,11 +38,14 @@ const isSameUser = (req, session) => {
   return !user || user === encodeURIComponent(session.credentials.user);
 };
 
-export const endSession = (req, res) => {
+export const endSession = async (req, res) => {
   const id = sessionId(req);
-  const session = sessions.get(id);
-  if (session && !isSameUser(req, session)) return false;
-  sessions.delete(id);
+  if (id) {
+    const store = getSessionStore();
+    const session = await store.get(id);
+    if (session && !isSameUser(req, session)) return false;
+    await store.delete(id);
+  }
   res.clearCookie(cookieName, cookieOptions());
   return true;
 };
@@ -58,17 +54,21 @@ export const rejectSession = res => res.status(401)
   .set('Cache-Control', 'no-store')
   .json({ code: 'SESSION_REQUIRED', message: 'Please sign in again.' });
 
-export const requireSession = (req, res, next) => {
-  const id = sessionId(req);
-  const session = sessions.get(id);
-  const now = Date.now();
+export const requireSession = async (req, res, next) => {
   res.set('Cache-Control', 'no-store');
-  if (!session || session.idleUntil <= now || session.expiresAt <= now) {
-    sessions.delete(id);
+  const id = sessionId(req);
+  if (!id) return rejectSession(res);
+
+  const store = getSessionStore();
+  const session = await store.get(id);
+  const now = Date.now();
+  if (!session || session.expiresAt <= now || !isSameUser(req, session)) {
     return rejectSession(res);
   }
-  if (!isSameUser(req, session)) return rejectSession(res);
-  session.idleUntil = Math.min(now + idleLimit, session.expiresAt);
+
+  if (!await store.touch(id, Math.min(now + idleLimit, session.expiresAt))) {
+    return rejectSession(res);
+  }
   req.databaseCredentials = session.credentials;
   return next();
 };

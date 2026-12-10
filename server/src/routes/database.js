@@ -71,14 +71,15 @@ router.post('/login', (req, res, next) => {
 }, withDatabase(
   req => connectToPostgres(req.databaseCredentials),
   async () => undefined,
-  (req, res) => {
-    startSession(req, res, req.databaseCredentials);
+  async (req, res) => {
+    await startSession(req, res, req.databaseCredentials);
     return res.json({ user: req.databaseCredentials.user });
   }
 ));
 
-router.post('/logout', (req, res) => {
-  if (!endSession(req, res)) return rejectSession(res);
+router.post('/logout', async (req, res) => {
+  res.set('Cache-Control', 'no-store');
+  if (!await endSession(req, res)) return rejectSession(res);
   return res.status(204).end();
 });
 
