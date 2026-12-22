@@ -31,4 +31,19 @@ describe('Route: QueryPage', () => {
 
     expect(component).toMatchSnapshot();
   });
+
+  it('does not render the unnecessary SQL code scroll shortcut', () => {
+    component = renderer.create(
+      withProviders(<QueryPage language={{ code: 'eng' }} tables={[]} queryValid queries={[]} />, {
+        initialState: {
+          settings: { language: { code: 'eng' } },
+          query: { tables: [] },
+        },
+      }),
+    );
+
+    const renderedTree = JSON.stringify(component.toJSON());
+    expect(renderedTree).not.toContain('View SQL Code');
+    expect(renderedTree).not.toContain('Scroll to top');
+  });
 });

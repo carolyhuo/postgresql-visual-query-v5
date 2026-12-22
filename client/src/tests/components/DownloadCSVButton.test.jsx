@@ -8,6 +8,7 @@ describe('Component: DownloadCSVButton', () => {
   test('Disconnect button renders with default props', () => {
     component = mountWithProviders(<DownloadCSVButton />, { initialState: { query: { result: null } } });
 
+    expect(component.find('button').prop('disabled')).toBe(true);
     expect(component).toMatchSnapshot();
   });
 

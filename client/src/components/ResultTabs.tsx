@@ -6,6 +6,8 @@ import { translations } from '../utils/translations';
 import ResultSQL from './ResultSQL';
 import { withTabSwitcher } from '../hocs/withTabSwitcher';
 import QueryButton from './QueryButton';
+import DownloadSQLButton from './DownloadSQLButton';
+import DownloadCSVButton from './DownloadCSVButton';
 import { FontAwesomeIcon } from '@fortawesome/react-fontawesome';
 import { faSyncAlt } from '@fortawesome/free-solid-svg-icons';
 
@@ -79,6 +81,26 @@ export const ResultTabs: React.FC<ResultTabsProps> = ({
 
   return (
     <div ref={resultsPanelRef}>
+      <div className="d-flex align-items-center flex-wrap mb-2">
+        <DownloadSQLButton />
+        <DownloadCSVButton />
+        <Button
+          type="button"
+          color="primary"
+          outline
+          aria-label={translations[language.code].queryBuilder.applySqlToCanvas}
+          title={translations[language.code].queryBuilder.applyToCanvasTooltip}
+          onClick={onApplySql}
+        >
+          <FontAwesomeIcon icon={faSyncAlt} className="mr-2" />
+          {translations[language.code].queryBuilder.applySqlToCanvas}
+        </Button>
+        {applySqlFeedback && (
+          <Alert color={applySqlFeedback.type} className="mb-0 ml-2 py-2" role="status">
+            {applySqlFeedback.message}
+          </Alert>
+        )}
+      </div>
       <div className="d-flex align-items-center justify-content-between flex-wrap mb-2">
         <Nav tabs>
           <NavItem>
@@ -109,25 +131,11 @@ export const ResultTabs: React.FC<ResultTabsProps> = ({
           <Container fluid>
             <Row>
               <Col sm="12" className="p-1 h-auto">
-                <ResultSQL isFloating={isFloating} onFloatToggle={handleFloatToggle} isActive={activeTab === '1'} />
-                <div className="d-flex align-items-center flex-wrap mt-2">
-                  <Button
-                    type="button"
-                    color="primary"
-                    outline
-                    aria-label={translations[language.code].queryBuilder.applySqlToCanvas}
-                    title={translations[language.code].queryBuilder.applyToCanvasTooltip}
-                    onClick={onApplySql}
-                  >
-                    <FontAwesomeIcon icon={faSyncAlt} className="mr-2" />
-                    {translations[language.code].queryBuilder.applySqlToCanvas}
-                  </Button>
-                  {applySqlFeedback && (
-                    <Alert color={applySqlFeedback.type} className="mb-0 ml-2 py-2" role="status">
-                      {applySqlFeedback.message}
-                    </Alert>
-                  )}
-                </div>
+                <ResultSQL
+                  isFloating={isFloating}
+                  onFloatToggle={handleFloatToggle}
+                  isActive={activeTab === '1'}
+                />
               </Col>
             </Row>
           </Container>

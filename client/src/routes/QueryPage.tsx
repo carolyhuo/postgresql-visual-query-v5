@@ -5,8 +5,6 @@ import { translations } from '../utils/translations';
 import QueryTable from '../components/QueryTable';
 import QueryTabs from '../components/QueryTabs';
 import QueryCteTabs from '../components/QueryCteTabs';
-import DownloadSQLButton from '../components/DownloadSQLButton';
-import DownloadCSVButton from '../components/DownloadCSVButton';
 import ResultTabs from '../components/ResultTabs';
 import LanguageSwitcher from '../components/LanguageSwitcher';
 import DisconnectButton from '../components/DisconnectButton';
@@ -117,8 +115,6 @@ interface QueryBuilderProps {
   tables: QueryTableType[];
   queryValid: boolean;
   queryType: string;
-  codeVisible: boolean;
-  onCodeShortcut: () => void;
   onCtePreviewStart: () => void;
   onReturnToEditor: () => void;
 }
@@ -178,8 +174,6 @@ export const QueryBuilder: React.FC<QueryBuilderProps> = ({
   tables,
   queryValid,
   queryType,
-  codeVisible,
-  onCodeShortcut,
   onCtePreviewStart,
   onReturnToEditor,
 }) => {
@@ -1122,21 +1116,6 @@ export const QueryBuilder: React.FC<QueryBuilderProps> = ({
         </div>
       </ReactFlowProvider>
       <QueryTabs key={queryType} />
-      <div className="my-2">
-        <div className="d-flex align-items-center flex-wrap">
-          {tables.length ? (
-            <>
-              <DownloadSQLButton />
-              <DownloadCSVButton />
-            </>
-          ) : null}
-          <Button type="button" color="primary" className="mr-2" onClick={onCodeShortcut}>
-            {codeVisible
-              ? translations[language.code].queryBuilder.scrollToTop
-              : translations[language.code].queryBuilder.viewSQLCode}
-          </Button>
-        </div>
-      </div>
       {!queryValid && (
         <Alert color="danger" className="w-25">
           {translations[language.code].queryBuilder.invalidQuery}
@@ -1156,7 +1135,6 @@ export const QueryPage: React.FC = () => {
   const { tables, queryValid, queryType } = useAppSelector((state) => state.query);
   const { activeTableId } = useAppSelector((state) => state.tableView);
   const scrollbarsRef = useRef<Scrollbars>(null);
-  const [codeVisible, setCodeVisible] = useState(false);
   const savedEditorScrollTop = useRef(0);
 
   const saveEditorScrollPosition = () => {
@@ -1172,41 +1150,6 @@ export const QueryPage: React.FC = () => {
     });
   };
 
-  const scrollToBottom = () => {
-    const scrollEl = (scrollbarsRef.current as any)?.view;
-    scrollEl?.scrollTo({
-      top: scrollEl.scrollHeight,
-      behavior: 'smooth',
-    });
-  };
-
-  const scrollToTop = () => {
-    const scrollEl = (scrollbarsRef.current as any)?.view;
-    scrollEl?.scrollTo({
-      top: 0,
-      behavior: 'smooth',
-    });
-  };
-
-  useEffect(() => {
-    const el = (scrollbarsRef.current as any)?.view;
-    if (!el) return;
-
-    const handleCodeVisibility = () => {
-      const scrollTop = el.scrollTop;
-      const scrollHeight = el.scrollHeight;
-      const clientHeight = el.clientHeight;
-
-      const visibleBottom = scrollTop + clientHeight;
-      const codeAreaStart = scrollHeight - window.innerHeight * 0.3;
-
-      setCodeVisible(visibleBottom >= codeAreaStart);
-    };
-
-    el.addEventListener('scroll', handleCodeVisibility);
-    return () => el.removeEventListener('scroll', handleCodeVisibility);
-  }, []);
-
   return (
     <Container fluid>
       <Row>
@@ -1220,8 +1163,6 @@ export const QueryPage: React.FC = () => {
                 queryValid={queryValid}
                 tables={tables}
                 queryType={queryType}
-                codeVisible={codeVisible}
-                onCodeShortcut={codeVisible ? scrollToTop : scrollToBottom}
                 onCtePreviewStart={saveEditorScrollPosition}
                 onReturnToEditor={returnToEditor}
               />

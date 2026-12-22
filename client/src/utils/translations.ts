@@ -112,8 +112,6 @@ export const translations = {
       copyNameSuffix: 'Copy',
     },
     queryBuilder: {
-      viewSQLCode: 'View SQL Code',
-      scrollToTop: 'Scroll to top',
       selectColumnsFromTop: 'Select columns from top',
       moreInfo: 'More info: ',
       queryB: 'Execute',
@@ -444,8 +442,6 @@ export const translations = {
       copyNameSuffix: 'Koopia',
     },
     queryBuilder: {
-      viewSQLCode: 'Vaata SQL koodi',
-      scrollToTop: 'Keri üles',
       selectColumnsFromTop: 'Vali veerud ülemiselt alalt',
       moreInfo: 'Rohkem infot: ',
       queryB: 'Käivita',

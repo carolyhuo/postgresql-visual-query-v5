@@ -471,22 +471,6 @@ exports[`Route: QueryPage QueryPage renders with default props 1`] = `
               </div>
             </div>
             QueryTabs
-            <div
-              className="my-2"
-            >
-              <div
-                className="d-flex align-items-center flex-wrap"
-              >
-                <button
-                  aria-label={null}
-                  className="mr-2 btn btn-primary"
-                  onClick={[Function]}
-                  type="button"
-                >
-                  View SQL Code
-                </button>
-              </div>
-            </div>
             ResultTabs
           </div>
         </div>
