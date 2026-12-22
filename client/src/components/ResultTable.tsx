@@ -1,18 +1,9 @@
 import React, { useMemo } from 'react';
 import { useTable, usePagination } from 'react-table';
-import { Button } from 'reactstrap';
+import { Alert, Button } from 'reactstrap';
 import { useAppSelector } from '../hooks';
 import { translations } from '../utils/translations';
-
-// Define error type
-interface ErrorResponse {
-  message: string;
-  code: string;
-  position: string;
-  request?: {
-    response: string;
-  };
-}
+import { QueryExecutionError } from '../types/queryTypes';
 
 // Define field type
 interface FieldType {
@@ -62,7 +53,7 @@ interface ResultTableProps {
 const ResultTable: React.FC<ResultTableProps> = ({ showReturnToEditor, onReturnToEditor }) => {
   // Use Redux hooks instead of connect HOC
   const result = useAppSelector((state) => state.query.result) as ResultType | null;
-  const error = useAppSelector((state) => state.query.error) as ErrorResponse | null;
+  const error = useAppSelector((state) => state.query.error) as QueryExecutionError | string | null;
   const { language, isPreviewLoading } = useAppSelector((state) => ({
     language: state.settings.language,
     isPreviewLoading: state.query.querying && Boolean(state.query.activeTab && state.query.activeTab !== 'main'),
@@ -152,11 +143,11 @@ const ResultTable: React.FC<ResultTableProps> = ({ showReturnToEditor, onReturnT
     state: { pageIndex },
   } = tableInstance;
 
-  let errorData: ErrorResponse | null = error;
-
-  if (error && error.request && error.request.response) {
-    errorData = JSON.parse(error.request.response);
-  }
+  const queryText = translations[language.code].queryBuilder;
+  const executionError = typeof error === 'string' ? null : error;
+  const executionErrorMessage = executionError?.message
+    ? queryText.queryExecutionErrorDetail.replace('{0}', executionError.message)
+    : queryText.queryExecutionError;
 
   // Check if we have a large result set that's been limited
   const hasLimitedResults = result && result.hasMoreRows;
@@ -252,14 +243,24 @@ const ResultTable: React.FC<ResultTableProps> = ({ showReturnToEditor, onReturnT
           )}
         </>
       )}
-      {!isPreviewLoading && error && errorData && (
-        <div className="alert alert-danger" role="alert">
-          {`ERROR: ${errorData.message}`}
-          <div className="w-100" />
-          {`CODE: ${errorData.code}`}
-          <div className="w-100" />
-          {`POSITION: ${errorData.position}`}
-        </div>
+      {!isPreviewLoading && error && (
+        <Alert color="danger" role="alert">
+          <div>{executionErrorMessage}</div>
+          {executionError?.code && /^[0-9A-Z]{5}$/.test(executionError.code) && (
+            <div className="small">{queryText.queryExecutionErrorCode.replace('{0}', executionError.code)}</div>
+          )}
+          {executionError?.location &&
+            Number.isInteger(executionError.location.line) &&
+            executionError.location.line > 0 &&
+            Number.isInteger(executionError.location.column) &&
+            executionError.location.column > 0 && (
+              <div className="small">
+                {queryText.queryExecutionErrorLocation
+                  .replace('{0}', String(executionError.location.line))
+                  .replace('{1}', String(executionError.location.column))}
+              </div>
+            )}
+        </Alert>
       )}
     </div>
   );

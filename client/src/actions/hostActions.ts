@@ -20,7 +20,8 @@ export const CONNECT_TO_DATABASE = 'CONNECT_TO_DATABASE';
 export const SESSION_EXPIRED = 'SESSION_EXPIRED';
 
 export const errorResponse = (error: unknown) =>
-  (error as { response?: { status: number; data?: { code?: string; message?: string } } } | null)?.response;
+  (error as { response?: { status: number; data?: { code?: string; message?: string; position?: string } } } | null)
+    ?.response;
 
 export const errorMessage = (error: unknown) =>
   errorResponse(error)?.data?.message || (error instanceof Error ? error.message : String(error));

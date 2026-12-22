@@ -49,7 +49,6 @@ import {
   UPDATE_USING,
   UPDATE_VALIDITY,
 } from '../../actions/queryActions';
-
 import {
   CONNECT_ERROR,
   CONNECTED,
@@ -64,6 +63,7 @@ import {
   CTEType,
   JoinType,
   QueryColumnType,
+  QueryExecutionError,
   QueryTableType,
   QueryType,
   ResultType,
@@ -359,7 +359,7 @@ export interface PsqlVersionAction {
 
 export interface AddResultRejectedAction {
   type: typeof ADD_RESULT_REJECTED;
-  payload: string; // Result from the API call
+  payload: QueryExecutionError;
 }
 
 export interface AddResultFulfilledAction {

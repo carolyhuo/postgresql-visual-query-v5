@@ -58,6 +58,7 @@ const QueryCteTabs: React.FC = () => {
       <button
         type="button"
         className={`btn btn-sm rounded-0 ${activeTab === 'main' ? 'btn-secondary' : 'btn-light'}`}
+        aria-label={text.mainQuery}
         aria-pressed={activeTab === 'main'}
         onClick={() => dispatch({ type: SET_ACTIVE_TAB, payload: 'main' })}
       >

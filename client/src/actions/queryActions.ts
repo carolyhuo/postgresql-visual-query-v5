@@ -1,11 +1,11 @@
 import axiosClient from '../utils/axiosClient';
-import { JoinType, QueryType } from '../types/queryTypes';
+import { JoinType, QueryExecutionError, QueryType } from '../types/queryTypes';
 import { Dispatch } from 'redux';
 import { ThunkAction, ThunkDispatch } from 'redux-thunk';
 import { createCteTable } from '../utils/cteTableUtils';
 import { buildCtePreviewSql } from '../utils/queryBuilder';
 import { validateSql } from '../utils/validateQuery';
-import { expireSessionIfNeeded, errorMessage } from './hostActions';
+import { expireSessionIfNeeded, errorResponse } from './hostActions';
 import { getConnectionGeneration, getSessionGeneration } from '../utils/sessionLifecycle';
 import {
   AddColumnAction,
@@ -243,7 +243,25 @@ export const query = (state: { database: string; sql: string; maxRows?: number; 
     });
   } catch (error) {
     if (connection !== getConnectionGeneration()) return;
-    dispatch({ type: ADD_RESULT_REJECTED, payload: errorMessage(error) });
+    const responseData = errorResponse(error)?.data;
+    const code = responseData?.code;
+    const message = responseData?.message?.trim();
+    const position = Number(responseData?.position);
+    const location = code === '42601' && Number.isInteger(position) && position > 0 && position <= state.sql.length
+      ? {
+        line: state.sql.slice(0, position - 1).split('\n').length,
+        column: position - (state.sql.lastIndexOf('\n', position - 2) + 1),
+      }
+      : undefined;
+    const isSafeSyntaxMessage = code === '42601' && Boolean(message) &&
+      !/[\r\n]|\b(?:password|host|port)\s*[:=]|\bconnection(?:\s+(?:string|details?))?\s*[:=]|\bstack trace\b/i
+        .test(message || '');
+    const queryError: QueryExecutionError = {
+      message: isSafeSyntaxMessage ? message : undefined,
+      code: code === '42601' ? code : undefined,
+      location,
+    };
+    dispatch({ type: ADD_RESULT_REJECTED, payload: queryError });
     expireSessionIfNeeded(error, generation, dispatch);
   }
 };
@@ -369,13 +387,14 @@ export const addCteToMainQuery =
       throw new Error(`Unable to find CTE "${cteId}" to add to the main query.`);
     }
 
-    const alreadyAdded = query.tables.some(
+    const existingTable = query.tables.find(
       (table: { table_type: string; table_name: string }) =>
         table.table_type === 'CTE' && table.table_name === cte.name,
     );
-    if (!alreadyAdded) {
-      dispatch(addTable(createCteTable(cte)));
-    }
+    if (existingTable) return existingTable.id;
+    const tableId = query.lastTableId + 1;
+    dispatch(addTable(createCteTable(cte)));
+    return tableId;
   };
 
 export const switchLimit = () => (dispatch: ThunkDispatch<RootState, unknown, QueryActions>) => {

@@ -1,14 +1,19 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { Col, Container, Nav, NavItem, NavLink, Row, TabContent, TabPane } from 'reactstrap';
+import { Alert, Button, Col, Container, Nav, NavItem, NavLink, Row, TabContent, TabPane } from 'reactstrap';
 import ResultTable from './ResultTable';
 import { useAppSelector } from '../hooks';
 import { translations } from '../utils/translations';
 import ResultSQL from './ResultSQL';
 import { withTabSwitcher } from '../hocs/withTabSwitcher';
+import QueryButton from './QueryButton';
+import { FontAwesomeIcon } from '@fortawesome/react-fontawesome';
+import { faSyncAlt } from '@fortawesome/free-solid-svg-icons';
 
 type PreviewWorkflowProps = {
   previewRequestId: number;
   onReturnToEditor: () => void;
+  onApplySql: () => void;
+  applySqlFeedback: { type: 'success' | 'danger'; message: string } | null;
 };
 
 // Props that come from the HOC
@@ -25,6 +30,8 @@ export const ResultTabs: React.FC<ResultTabsProps> = ({
   toggle,
   previewRequestId,
   onReturnToEditor,
+  onApplySql,
+  applySqlFeedback,
 }) => {
   const { language, result, query } = useAppSelector((state) => ({
     language: state.settings.language,
@@ -72,34 +79,55 @@ export const ResultTabs: React.FC<ResultTabsProps> = ({
 
   return (
     <div ref={resultsPanelRef}>
-      <Nav tabs>
-        <NavItem>
-          <NavLink
-            className={`${activeTab === '1' ? 'active' : ''}`}
-            onClick={() => {
-              handleTabSwitch('1');
-            }}
-          >
-            SQL
-          </NavLink>
-        </NavItem>
-        <NavItem>
-          <NavLink
-            className={`${activeTab === '2' ? 'active' : ''} ${query.error ? 'text-danger' : ''}`}
-            onClick={() => {
-              handleTabSwitch('2');
-            }}
-          >
-            {resultTitle}
-          </NavLink>
-        </NavItem>
-      </Nav>
+      <div className="d-flex align-items-center justify-content-between flex-wrap mb-2">
+        <Nav tabs>
+          <NavItem>
+            <NavLink
+              className={`${activeTab === '1' ? 'active' : ''}`}
+              onClick={() => {
+                handleTabSwitch('1');
+              }}
+            >
+              SQL
+            </NavLink>
+          </NavItem>
+          <NavItem>
+            <NavLink
+              className={`${activeTab === '2' ? 'active' : ''} ${query.error ? 'text-danger' : ''}`}
+              onClick={() => {
+                handleTabSwitch('2');
+              }}
+            >
+              {resultTitle}
+            </NavLink>
+          </NavItem>
+        </Nav>
+        <QueryButton />
+      </div>
       <TabContent activeTab={activeTab}>
         <TabPane tabId="1">
           <Container fluid>
             <Row>
               <Col sm="12" className="p-1 h-auto">
                 <ResultSQL isFloating={isFloating} onFloatToggle={handleFloatToggle} isActive={activeTab === '1'} />
+                <div className="d-flex align-items-center flex-wrap mt-2">
+                  <Button
+                    type="button"
+                    color="primary"
+                    outline
+                    aria-label={translations[language.code].queryBuilder.applySqlToCanvas}
+                    title={translations[language.code].queryBuilder.applyToCanvasTooltip}
+                    onClick={onApplySql}
+                  >
+                    <FontAwesomeIcon icon={faSyncAlt} className="mr-2" />
+                    {translations[language.code].queryBuilder.applySqlToCanvas}
+                  </Button>
+                  {applySqlFeedback && (
+                    <Alert color={applySqlFeedback.type} className="mb-0 ml-2 py-2" role="status">
+                      {applySqlFeedback.message}
+                    </Alert>
+                  )}
+                </div>
               </Col>
             </Row>
           </Container>

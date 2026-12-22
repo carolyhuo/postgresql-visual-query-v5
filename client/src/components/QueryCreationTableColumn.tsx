@@ -49,6 +49,7 @@ const QueryCreationTableColumn: React.FC<QueryCreationTableColumnProps> = ({
   ]));
   const partitionKeys = data.is_window_function ? splitWindowPartition(data.window_partition_by) : [];
   const [windowArguments, setWindowArguments] = useState(data.window_function_arguments || '');
+  const [windowArgumentsNotice, setWindowArgumentsNotice] = useState(false);
   const [windowPartition, setWindowPartition] = useState(data.window_partition_by || '');
   const [windowSort, setWindowSort] = useState(data.window_order_by || '');
   const [aggregateFilter, setAggregateFilter] = useState(data.aggregate_filter || '');
@@ -531,10 +532,20 @@ const QueryCreationTableColumn: React.FC<QueryCreationTableColumnProps> = ({
               <select
                 aria-label={translations[language.code].queryBuilder.windowFunctionLabel}
                 value={data.window_function_name || ''}
-                onChange={(e) => updateWindowSettings({
-                  window_function_name: e.target.value,
-                  window_function_arguments: undefined,
-                })}
+                onChange={(e) => {
+                  const nextFunction = e.target.value.toUpperCase();
+                  const currentFunction = (data.window_function_name || '').toUpperCase();
+                  const currentArguments = windowArguments.trim();
+                  const isLagLeadSwitch = ['LAG', 'LEAD'].includes(nextFunction) &&
+                    ['LAG', 'LEAD'].includes(currentFunction);
+                  const clearArguments = Boolean(currentArguments) && !isLagLeadSwitch;
+                  setWindowArguments(isLagLeadSwitch ? currentArguments : clearArguments ? '' : windowArguments);
+                  setWindowArgumentsNotice(clearArguments);
+                  updateWindowSettings({
+                    window_function_name: e.target.value,
+                    window_function_arguments: isLagLeadSwitch ? currentArguments || undefined : undefined,
+                  });
+                }}
                 className="form-control form-control-sm ml-1"
                 disabled={!data.is_window_function}
               >
@@ -551,8 +562,12 @@ const QueryCreationTableColumn: React.FC<QueryCreationTableColumnProps> = ({
           <div style={{ minHeight: '56px', padding: '0.5rem', borderBottom: '1px solid #ddd' }}>
             <Input
               aria-label={translations[language.code].queryBuilder.windowArgumentsLabel}
+              aria-describedby={windowArgumentsNotice ? `${id}-window-arguments-feedback` : undefined}
               value={windowArguments}
-              onChange={(e) => setWindowArguments(e.target.value)}
+              onChange={(e) => {
+                setWindowArguments(e.target.value);
+                setWindowArgumentsNotice(false);
+              }}
               onBlur={() => {
                 const value = windowArguments.trim();
                 if (value !== (data.window_function_arguments || '')) {
@@ -561,6 +576,11 @@ const QueryCreationTableColumn: React.FC<QueryCreationTableColumnProps> = ({
               }}
               disabled={!data.is_window_function}
             />
+            {windowArgumentsNotice && (
+              <small id={`${id}-window-arguments-feedback`} className="text-warning d-block mt-1" role="status">
+                {translations[language.code].queryBuilder.windowArgumentsCleared}
+              </small>
+            )}
           </div>
 
           {/* Window PARTITION BY */}

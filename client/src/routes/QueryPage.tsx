@@ -1,13 +1,10 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { Alert, Button, Col, Container, Row } from 'reactstrap';
-import { FontAwesomeIcon } from '@fortawesome/react-fontawesome';
-import { faSyncAlt } from '@fortawesome/free-solid-svg-icons';
 import { Scrollbars } from 'react-custom-scrollbars-2';
 import { translations } from '../utils/translations';
 import QueryTable from '../components/QueryTable';
 import QueryTabs from '../components/QueryTabs';
 import QueryCteTabs from '../components/QueryCteTabs';
-import QueryButton from '../components/QueryButton';
 import DownloadSQLButton from '../components/DownloadSQLButton';
 import DownloadCSVButton from '../components/DownloadCSVButton';
 import ResultTabs from '../components/ResultTabs';
@@ -69,6 +66,7 @@ import JoinEdge from '../components/JoinEdge';
 import { logout } from '../actions/hostActions';
 import { createCteTable, CTE_DRAG_DATA_TYPE, recursiveCteReference, visibleCtes } from '../utils/cteTableUtils';
 import { prepareCanvasImport } from '../utils/prepareCanvasImport';
+import { normalizeSqlForCanvas } from '../utils/sqlToCanvas';
 import { splitSqlStatements } from '../utils/sqlTokens';
 import { importQueryWorkspaces } from '../actions/queriesActions';
 import { renderRecursiveCteClauses } from '../utils/queryBuilder';
@@ -161,6 +159,19 @@ const CanvasNodeLayoutSync: React.FC<{ layout: CanvasLayout }> = ({ layout }) =>
 const getFlowNodeId = (queryId: number, activeTab: string, tableId: number): string =>
   `query-${queryId}-${encodeURIComponent(activeTab)}-table-${tableId}`;
 
+const getRecord = (value: unknown): Record<string, unknown> | null =>
+  typeof value === 'object' && value !== null ? value as Record<string, unknown> : null;
+
+const getParserErrorLocation = (error: unknown): { line: number; column: number } | null => {
+  const start = getRecord(getRecord(getRecord(error)?.location)?.start);
+  const line = start?.line;
+  const column = start?.column;
+  return typeof line === 'number' && Number.isInteger(line) &&
+    typeof column === 'number' && Number.isInteger(column) && line > 0 && column > 0
+    ? { line: Number(line), column: Number(column) }
+    : null;
+};
+
 const isFlowDiagnosticsEnabled = () => window.sessionStorage.getItem('debugFlowPositions') === '1';
 
 export const QueryBuilder: React.FC<QueryBuilderProps> = ({
@@ -199,6 +210,7 @@ export const QueryBuilder: React.FC<QueryBuilderProps> = ({
   const [applySqlFeedback, setApplySqlFeedback] = useState<{ type: 'success' | 'danger'; message: string } | null>(
     null,
   );
+  const [cteAddedFeedback, setCteAddedFeedback] = useState<string | null>(null);
   useEffect(() => {
     if (applySqlFeedback?.type !== 'success') {
       return undefined;
@@ -206,6 +218,11 @@ export const QueryBuilder: React.FC<QueryBuilderProps> = ({
     const timeoutId = window.setTimeout(() => setApplySqlFeedback(null), 5000);
     return () => window.clearTimeout(timeoutId);
   }, [applySqlFeedback]);
+  useEffect(() => {
+    if (!cteAddedFeedback) return undefined;
+    const timeoutId = window.setTimeout(() => setCteAddedFeedback(null), 5000);
+    return () => window.clearTimeout(timeoutId);
+  }, [cteAddedFeedback]);
   const flowStateKey = `flow-state-${query.id}-${query.activeTab || 'main'}`;
   const legacyFlowStateKey = `flow-state-${query.id}`;
 
@@ -284,6 +301,7 @@ export const QueryBuilder: React.FC<QueryBuilderProps> = ({
   };
 
   const handleApplySqlToCanvas = () => {
+    let canMapParserLocation = false;
     try {
       const activeTab = query.activeTab || 'main';
       const activeCte =
@@ -312,6 +330,7 @@ export const QueryBuilder: React.FC<QueryBuilderProps> = ({
         constraints: databaseMetadata.constraints };
       const statements = splitSqlStatements(sql);
       if (!statements.length) throw new Error('Enter at least one SQL statement.');
+      canMapParserLocation = statements.length === 1 && sql === sql.trim() && normalizeSqlForCanvas(sql) === sql;
       if (statements.length > 1) {
         if (activeCte) throw new Error('Import multiple statements from the main workspace.');
         const firstId = Math.max(query.id, ...(queries || []).map((item) => item.id)) + 1;
@@ -347,8 +366,22 @@ export const QueryBuilder: React.FC<QueryBuilderProps> = ({
         message: translations[language.code].queryBuilder.applyToCanvasSuccess,
       });
     } catch (error) {
-      const message = error instanceof Error ? error.message : 'Unable to parse the SQL statement.';
-      setApplySqlFeedback({ type: 'danger', message: `Unable to apply SQL to the canvas: ${message}` });
+      const text = translations[language.code].queryBuilder;
+      const errorMessage = error instanceof Error ? error.message.trim() : '';
+      const detail = errorMessage && !/[\r\n]|\b(?:password|host|port)\s*[:=]|\bconnection(?:\s+(?:string|details?))?\s*[:=]|\bstack trace\b/i
+        .test(errorMessage)
+        ? errorMessage
+        : '';
+      const location = canMapParserLocation ? getParserErrorLocation(error) : null;
+      const locationText = location
+        ? ` ${text.applySqlErrorLocation.replace('{0}', String(location.line)).replace('{1}', String(location.column))}`
+        : '';
+      setApplySqlFeedback({
+        type: 'danger',
+        message: detail
+          ? `${text.applySqlErrorDetail.replace('{0}', detail)}${locationText}`
+          : text.applySqlErrorFallback,
+      });
     }
   };
 
@@ -869,6 +902,11 @@ export const QueryBuilder: React.FC<QueryBuilderProps> = ({
         </Alert>
       ) : null}
       {(queryType === 'SELECT' || queryType === 'UPDATE') && <QueryCteTabs />}
+      {cteAddedFeedback && (
+        <Alert color="success" className="py-2 mb-2" role="status">
+          {cteAddedFeedback}
+        </Alert>
+      )}
       {queryType === 'SELECT' && activeCte && (
         <div className="d-flex align-items-center justify-content-between flex-wrap border rounded px-3 py-2 mb-2 bg-light">
           <div>
@@ -900,9 +938,8 @@ export const QueryBuilder: React.FC<QueryBuilderProps> = ({
             </Button>
             {(query.mainQueryBackup?.queryType !== 'UPDATE' || activeCteTable) && <Button
               type="button"
-              size="sm"
               color="primary"
-              className="mr-2"
+              className="mr-2 font-weight-bold shadow-sm"
               aria-label={
                 activeCteTable
                   ? translations[language.code].queryBuilder.showInMain
@@ -914,7 +951,11 @@ export const QueryBuilder: React.FC<QueryBuilderProps> = ({
                   dispatch(setActiveTab('main'));
                   return;
                 }
-                dispatch(addCteToMainQuery(activeCte.id));
+                const tableId = dispatch(addCteToMainQuery(activeCte.id));
+                pendingMainCteFocus.current = tableId;
+                setCteAddedFeedback(
+                  translations[language.code].queryBuilder.cteAddedToMainSuccess.replace('{0}', activeCte.name),
+                );
               }}
             >
               {activeCteTable
@@ -1083,26 +1124,6 @@ export const QueryBuilder: React.FC<QueryBuilderProps> = ({
       <QueryTabs key={queryType} />
       <div className="my-2">
         <div className="d-flex align-items-center flex-wrap">
-          <QueryButton />
-          <span
-            id="apply-to-canvas-button-wrapper"
-            title={translations[language.code].queryBuilder.applyToCanvasTooltip}
-            className="d-inline-block"
-          >
-            <Button
-              type="button"
-              size="lg"
-              color="primary"
-              outline
-              className="mr-2"
-              aria-label={translations[language.code].queryBuilder.applySqlToCanvas}
-              onClick={handleApplySqlToCanvas}
-            >
-              <FontAwesomeIcon icon={faSyncAlt} className="mr-2" />
-              {translations[language.code].queryBuilder.applySqlToCanvas}
-            </Button>
-          </span>
-
           {tables.length ? (
             <>
               <DownloadSQLButton />
@@ -1115,18 +1136,18 @@ export const QueryBuilder: React.FC<QueryBuilderProps> = ({
               : translations[language.code].queryBuilder.viewSQLCode}
           </Button>
         </div>
-        {applySqlFeedback && (
-          <Alert color={applySqlFeedback.type} className="mt-2 mb-0 py-2">
-            {applySqlFeedback.message}
-          </Alert>
-        )}
       </div>
       {!queryValid && (
         <Alert color="danger" className="w-25">
           {translations[language.code].queryBuilder.invalidQuery}
         </Alert>
       )}
-      <ResultTabs previewRequestId={previewRequestId} onReturnToEditor={onReturnToEditor} />
+      <ResultTabs
+        previewRequestId={previewRequestId}
+        onReturnToEditor={onReturnToEditor}
+        onApplySql={handleApplySqlToCanvas}
+        applySqlFeedback={applySqlFeedback}
+      />
     </div>
   );
 };

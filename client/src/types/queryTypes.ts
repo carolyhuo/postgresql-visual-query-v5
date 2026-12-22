@@ -1,3 +1,9 @@
+export type QueryExecutionError = {
+  message?: string;
+  code?: string;
+  location?: { line: number; column: number };
+};
+
 export type QueryType = {
   activeTab?: string;
   columns: QueryColumnType[];
@@ -7,7 +13,7 @@ export type QueryType = {
   explicitGrouping?: boolean;
   withRecursive?: boolean;
   offset?: number;
-  error: string | null;
+  error: QueryExecutionError | string | null;
   filterRows: number;
   fromQuery: boolean;
   id: number;
