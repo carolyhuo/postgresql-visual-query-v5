@@ -252,6 +252,7 @@ export interface UpdateValidityAction {
   type: typeof UPDATE_VALIDITY;
   payload: {
     isValid: boolean;
+    validationError?: string;
   };
 }
 

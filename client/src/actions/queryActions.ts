@@ -5,6 +5,8 @@ import { ThunkAction, ThunkDispatch } from 'redux-thunk';
 import { createCteTable } from '../utils/cteTableUtils';
 import { buildCtePreviewSql } from '../utils/queryBuilder';
 import { validateSql } from '../utils/validateQuery';
+import { hasIncompleteVisualWindowFrame } from '../utils/windowFrames';
+import { translations } from '../utils/translations';
 import { expireSessionIfNeeded, errorResponse } from './hostActions';
 import { getConnectionGeneration, getSessionGeneration } from '../utils/sessionLifecycle';
 import {
@@ -247,11 +249,16 @@ export const query = (state: { database: string; sql: string; maxRows?: number; 
     const code = responseData?.code;
     const message = responseData?.message?.trim();
     const position = Number(responseData?.position);
-    const location = code === '42601' && Number.isInteger(position) && position > 0 && position <= state.sql.length
-      ? {
-        line: state.sql.slice(0, position - 1).split('\n').length,
-        column: position - (state.sql.lastIndexOf('\n', position - 2) + 1),
-      }
+    const sqlCharacters = Array.from(state.sql);
+    const location = code === '42601' && Number.isInteger(position) && position > 0 && position <= sqlCharacters.length
+      ? (() => {
+        const precedingCharacters = sqlCharacters.slice(0, position - 1);
+        const lastLineBreak = precedingCharacters.lastIndexOf('\n');
+        return {
+          line: precedingCharacters.filter((character) => character === '\n').length + 1,
+          column: precedingCharacters.length - lastLineBreak,
+        };
+      })()
       : undefined;
     const isSafeSyntaxMessage = code === '42601' && Boolean(message) &&
       !/[\r\n]|\b(?:password|host|port)\s*[:=]|\bconnection(?:\s+(?:string|details?))?\s*[:=]|\bstack trace\b/i
@@ -278,9 +285,19 @@ export const executeCtePreview =
       throw new Error('Cannot preview a CTE when no CTE workspace is active.');
     }
 
+    if (queryState.cteDependencyError) {
+      dispatch(updateValidity(false, queryState.cteDependencyError));
+      return;
+    }
+
     const sql = buildCtePreviewSql(queryState, [...(state.queries || []), queryState]);
-    const isValid = validateSql(sql, 'select');
-    dispatch(updateValidity(isValid));
+    const invalidFrame = hasIncompleteVisualWindowFrame(queryState);
+    const isValid = !invalidFrame && validateSql(sql, 'select');
+    const languageCode = state.settings.language.code === 'eng' ? 'eng' : 'est';
+    const validationError = invalidFrame
+      ? translations[languageCode].queryBuilder.incompleteWindowFrame
+      : undefined;
+    dispatch(updateValidity(isValid, validationError));
     if (!isValid) {
       return;
     }
@@ -413,9 +430,9 @@ export const setLimitValue =
     dispatch(generateSql());
   };
 
-export const updateValidity = (isValid: boolean): UpdateValidityAction => ({
+export const updateValidity = (isValid: boolean, validationError?: string): UpdateValidityAction => ({
   type: UPDATE_VALIDITY,
-  payload: { isValid },
+  payload: { isValid, ...(validationError ? { validationError } : {}) },
 });
 
 export const addSet = () => ({ type: ADD_SET });

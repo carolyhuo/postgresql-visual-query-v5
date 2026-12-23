@@ -2,12 +2,37 @@ import { INITIAL_STATE, queryReducer } from '../../reducers/queryReducer';
 import {
   ADD_CTE,
   CHANGE_QUERY_TYPE,
+  REMOVE_COLUMN,
   REMOVE_CTE,
+  REMOVE_JOIN,
+  REMOVE_USING,
   SET_ACTIVE_TAB,
   UPDATE_ACTIVE_CTE_FROM_CANVAS,
+  UPDATE_COLUMN,
+  UPDATE_JOIN,
+  UPDATE_USING,
   UPDATE_TABLE_POSITIONS,
 } from '../../actions/queryActions';
 import { createEmptyColumn } from '../../utils/columnUtils';
+
+const outputCte = (alias = '') => ({
+  id: 'source-id',
+  name: 'source_cte',
+  query: {
+    ...INITIAL_STATE,
+    id: -1,
+    queryName: 'source_cte',
+    columns: [{
+      ...createEmptyColumn(),
+      id: 1,
+      column_name: 'population',
+      column_name_original: 'population',
+      column_alias: alias,
+      display_in_query: true,
+      table_id: 2,
+    }],
+  },
+});
 
 describe('query reducer', () => {
   test('reducer return initial state', () => {
@@ -265,6 +290,118 @@ describe('query reducer', () => {
     expect(restoredCteState.columns).toEqual([{ id: 1, column_name: 'edited_column' }]);
   });
 
+  test('visual CTE alias edits are retained, identify dependent workspaces, and can be repaired', () => {
+    const outputColumn = createEmptyColumn({
+      id: 1,
+      column_name: 'population',
+      column_name_original: 'population',
+      column_alias: '',
+      display_in_query: true,
+      table_id: 2,
+      table_name: 'cities',
+    });
+    const dependentQuery = {
+      ...INITIAL_STATE,
+      queryName: 'Main Query',
+      columns: [{ id: 1, table_id: 1, column_name: 'population', column_name_original: 'population' }],
+      tables: [{
+        id: 1,
+        table_name: 'source_cte',
+        table_schema: '',
+        table_type: 'CTE',
+        table_alias: '',
+        columns: [{ column_name: 'population' }],
+      }],
+    };
+    const sourceCte = {
+      id: 'source-id',
+      name: 'source_cte',
+      query: { ...INITIAL_STATE, id: -1, queryName: 'source_cte', columns: [outputColumn] },
+    };
+    const initialState = {
+      ...INITIAL_STATE,
+      activeTab: sourceCte.id,
+      ctes: [sourceCte],
+      mainQueryBackup: dependentQuery,
+      columns: [outputColumn],
+    };
+    const renamedColumn = { ...outputColumn, column_alias: 'renamed_population' };
+
+    const edited = queryReducer(initialState, { type: 'UPDATE_COLUMN', payload: renamedColumn });
+    expect(edited.columns[0].column_alias).toBe('renamed_population');
+    expect(edited.cteDependencyError).toContain('still used in "Main Query"');
+
+    const saved = queryReducer(edited, { type: SET_ACTIVE_TAB, payload: 'main' });
+    expect(saved.ctes[0].query.columns[0].column_alias).toBe('renamed_population');
+    expect(saved.cteDependencyError).toContain('still used in "Main"');
+
+    const reopened = queryReducer(saved, { type: SET_ACTIVE_TAB, payload: sourceCte.id });
+    const repaired = queryReducer(reopened, { type: 'UPDATE_COLUMN', payload: outputColumn });
+    expect(repaired.cteDependencyError).toBeUndefined();
+  });
+
+  test('removing a visual CTE output retains the edit and reports a dependent CTE until restored', () => {
+    const outputColumn = createEmptyColumn({
+      id: 1,
+      column_name: 'population',
+      column_name_original: 'population',
+      column_alias: '',
+      display_in_query: true,
+      table_id: 2,
+      table_name: 'cities',
+    });
+    const dependentCte = {
+      id: 'dependent-id',
+      name: 'dependent_cte',
+      query: {
+        ...INITIAL_STATE,
+        queryName: 'dependent_cte',
+        columns: [{ id: 1, table_id: 1, column_name: 'population', column_name_original: 'population' }],
+        tables: [{
+          id: 1,
+          table_name: 'source_cte',
+          table_schema: '',
+          table_type: 'CTE',
+          table_alias: '',
+          columns: [{ column_name: 'population' }],
+        }],
+      },
+    };
+    const sourceCte = {
+      id: 'source-id',
+      name: 'source_cte',
+      query: { ...INITIAL_STATE, id: -1, queryName: 'source_cte', columns: [outputColumn] },
+    };
+    const initialState = {
+      ...INITIAL_STATE,
+      activeTab: sourceCte.id,
+      ctes: [sourceCte, dependentCte],
+      columns: [outputColumn],
+    };
+
+    const removed = queryReducer(initialState, { type: 'REMOVE_COLUMN', payload: outputColumn });
+    expect(removed.columns).toEqual([]);
+    expect(removed.cteDependencyError).toContain('still used in "dependent_cte"');
+
+    const saved = queryReducer(removed, { type: SET_ACTIVE_TAB, payload: 'main' });
+    expect(saved.ctes[0].query.columns).toEqual([]);
+    expect(saved.cteDependencyError).toContain('still used in "dependent_cte"');
+
+    const reopened = queryReducer(saved, { type: SET_ACTIVE_TAB, payload: sourceCte.id });
+    const repaired = queryReducer(reopened, {
+      type: 'ADD_COLUMN',
+      payload: {
+        table_id: 2,
+        table_name: 'cities',
+        table_schema: 'public',
+        table_alias: '',
+        column_name: 'population',
+      },
+    });
+    expect(repaired.columns).toHaveLength(1);
+    expect(repaired.cteDependencyError).toBeUndefined();
+  });
+
   test('UPDATE_ACTIVE_CTE_FROM_CANVAS replaces only the active CTE workspace', () => {
     const mainQueryBackup = {
       ...INITIAL_STATE,
@@ -505,6 +642,236 @@ describe('query reducer', () => {
 
     expect(queryReducer(state, { type: SET_ACTIVE_TAB, payload: 'main' })).toBe(state);
     expect(queryReducer(state, { type: SET_ACTIVE_TAB, payload: 'missing-cte' })).toBe(state);
+  });
+
+  test('visual CTE output rename warns without changing dependent projections and clears on restore', () => {
+    const cteColumn = {
+      id: 1,
+      table_id: 1,
+      column_name: 'population',
+      column_name_original: 'population',
+      column_alias: '',
+      display_in_query: true,
+    };
+    const cte = {
+      id: 'source-id',
+      name: 'source_cte',
+      query: { ...INITIAL_STATE, id: -1, queryName: 'source_cte', columns: [cteColumn] },
+    };
+    const mainQueryBackup = {
+      ...INITIAL_STATE,
+      columns: [{ id: 2, table_id: 3, column_name: 'population', column_name_original: 'population' }],
+      tables: [{
+        id: 3,
+        table_name: 'source_cte',
+        table_schema: '',
+        table_type: 'CTE',
+        table_alias: '',
+        columns: [{ id: 1, column_name: 'population' }],
+      }],
+    };
+    const state = {
+      ...cte.query,
+      activeTab: cte.id,
+      ctes: [cte],
+      mainQueryBackup,
+    };
+
+    const renamed = queryReducer(state, {
+      type: UPDATE_COLUMN,
+      payload: { ...cteColumn, column_alias: 'renamed_population' },
+    });
+
+    expect(renamed.cteDependencyError).toContain('still used in "Main"');
+    expect(renamed.mainQueryBackup.columns).toEqual(mainQueryBackup.columns);
+
+    const restored = queryReducer(renamed, {
+      type: UPDATE_COLUMN,
+      payload: { ...renamed.columns[0], column_alias: '' },
+    });
+    expect(restored.cteDependencyError).toBeUndefined();
+    expect(restored.mainQueryBackup.columns).toEqual(mainQueryBackup.columns);
+  });
+
+  test('removing a visual CTE output warns and preserves the dependent projection for repair', () => {
+    const cteColumn = {
+      id: 1,
+      column_name: 'population',
+      column_name_original: 'population',
+      display_in_query: true,
+    };
+    const cte = {
+      id: 'source-id',
+      name: 'source_cte',
+      query: { ...INITIAL_STATE, id: -1, queryName: 'source_cte', columns: [cteColumn] },
+    };
+    const mainColumn = { id: 2, table_id: 3, column_name: 'population', column_name_original: 'population' };
+    const mainQueryBackup = {
+      ...INITIAL_STATE,
+      columns: [mainColumn],
+      tables: [{
+        id: 3,
+        table_name: 'source_cte',
+        table_schema: '',
+        table_type: 'CTE',
+        table_alias: '',
+        columns: [{ id: 1, column_name: 'population' }],
+      }],
+    };
+    const state = {
+      ...cte.query,
+      activeTab: cte.id,
+      ctes: [cte],
+      mainQueryBackup,
+    };
+
+    const removed = queryReducer(state, {
+      type: REMOVE_COLUMN,
+      payload: { table_id: cteColumn.table_id, id: cteColumn.id },
+    });
+
+    expect(removed.columns).toHaveLength(0);
+    expect(removed.cteDependencyError).toContain('still used in "Main"');
+    expect(removed.mainQueryBackup.columns).toEqual([mainColumn]);
+  });
+
+  test('clears dependency errors immediately after JOIN and UPDATE USING references are repaired', () => {
+    const cteTable = {
+      id: 8,
+      table_name: 'source_cte',
+      table_schema: '',
+      table_type: 'CTE',
+      table_alias: 'src',
+      columns: [{ column_name: 'population' }],
+    };
+    const otherTable = { id: 9, table_name: 'other', table_schema: 'public', table_type: 'BASE TABLE', columns: [] };
+    const join = {
+      id: 0,
+      type: 'inner',
+      main_table: otherTable,
+      conditions: [{
+        id: 0,
+        main_table: otherTable,
+        main_column: 'id',
+        secondary_table: cteTable,
+        secondary_column: 'population',
+      }],
+    };
+    const source = outputCte('renamed_population');
+    const main = {
+      ...INITIAL_STATE,
+      queryName: 'Main Query',
+      tables: [cteTable, otherTable],
+      joins: [join],
+      using: [{ id: 0, main_table: cteTable, conditions: [{ main_column: 'population' }] }],
+    };
+    const state = { ...main, ctes: [source], activeTab: 'main' };
+    const invalid = queryReducer(state, { type: 'UPDATE_COLUMN', payload: { ...source.query.columns[0], column_alias: 'renamed_population' } });
+    expect(invalid.cteDependencyError).toContain('still used');
+
+    const fixedJoin = {
+      ...join,
+      conditions: [{ ...join.conditions[0], secondary_column: 'renamed_population' }],
+    };
+    const repairedJoin = queryReducer(invalid, { type: UPDATE_JOIN, payload: fixedJoin });
+    expect(repairedJoin.cteDependencyError).toContain('still used');
+
+    const fixedUsing = {
+      ...repairedJoin.using[0],
+      conditions: [{ main_column: 'renamed_population' }],
+    };
+    const repairedUsing = queryReducer(repairedJoin, {
+      type: UPDATE_USING,
+      payload: { newTable: false, using: fixedUsing },
+    });
+    expect(repairedUsing.cteDependencyError).toBeUndefined();
+  });
+
+  test('clears the dependency error as soon as a dependent projection is manually repaired', () => {
+    const source = outputCte('renamed_population');
+    const dependentColumn = {
+      id: 3,
+      table_id: 4,
+      column_name: 'population',
+      column_name_original: 'population',
+    };
+    const state = {
+      ...INITIAL_STATE,
+      activeTab: 'main',
+      ctes: [source],
+      columns: [dependentColumn],
+      tables: [{
+        id: 4,
+        table_name: 'source_cte',
+        table_schema: '',
+        table_type: 'CTE',
+        table_alias: '',
+        columns: [{ column_name: 'population' }],
+      }],
+    };
+    const invalid = queryReducer(state, { type: UPDATE_COLUMN, payload: dependentColumn });
+    expect(invalid.cteDependencyError).toContain('still used');
+
+    const repaired = queryReducer(invalid, {
+      type: UPDATE_COLUMN,
+      payload: {
+        ...dependentColumn,
+        column_name: 'renamed_population',
+        column_name_original: 'renamed_population',
+      },
+    });
+    expect(repaired.cteDependencyError).toBeUndefined();
+  });
+
+  test('clears a dependency error when its JOIN or USING reference is removed', () => {
+    const cteTable = {
+      id: 8,
+      table_name: 'source_cte',
+      table_schema: '',
+      table_type: 'CTE',
+      table_alias: '',
+      columns: [{ column_name: 'population' }],
+    };
+    const source = outputCte('renamed_population');
+    const main = {
+      ...INITIAL_STATE,
+      tables: [cteTable],
+      joins: [{ id: 0, main_table: cteTable, conditions: [{
+        id: 0, main_table: cteTable, main_column: 'population', secondary_table: cteTable, secondary_column: 'population',
+      }] }],
+      using: [{ id: 0, main_table: cteTable, conditions: [{ main_column: 'population' }] }],
+    };
+    const invalid = { ...main, ctes: [source] };
+    expect(queryReducer(invalid, { type: UPDATE_COLUMN, payload: { ...source.query.columns[0] } }).cteDependencyError)
+      .toContain('still used');
+
+    const withoutJoin = queryReducer(invalid, { type: REMOVE_JOIN, payload: { id: 0 } });
+    expect(withoutJoin.cteDependencyError).toContain('still used');
+    const withoutUsing = queryReducer(withoutJoin, { type: REMOVE_USING, payload: { id: 0 } });
+    expect(withoutUsing.cteDependencyError).toBeUndefined();
+  });
+
+  test('clears dependency errors after CTE removal and query-type cleanup', () => {
+    const cteTable = {
+      id: 8, table_name: 'source_cte', table_schema: '', table_type: 'CTE', table_alias: '',
+      columns: [{ column_name: 'population' }],
+    };
+    const source = outputCte('renamed_population');
+    const invalid = {
+      ...INITIAL_STATE,
+      tables: [cteTable],
+      columns: [{ id: 1, table_id: cteTable.id, column_name: 'population', column_name_original: 'population' }],
+      ctes: [source],
+      cteDependencyError: 'stale dependency error',
+    };
+
+    const withoutCte = queryReducer(invalid, { type: REMOVE_CTE, payload: source.id });
+    expect(withoutCte.cteDependencyError).toBeUndefined();
+    expect(withoutCte.tables).toEqual([]);
+
+    const changedType = queryReducer(invalid, { type: CHANGE_QUERY_TYPE, payload: 'UPDATE' });
+    expect(changedType.cteDependencyError).toBeUndefined();
+    expect(changedType.tables).toEqual([]);
   });
 
   test('ADD_RESULT_REJECTED adds query error to state', () => {

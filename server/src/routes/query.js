@@ -5,7 +5,6 @@ import connectToDatabase from '../utils.js';
 // eslint-disable-next-line import/extensions
 import { requireSession } from '../session.js';
 
-const router = new Router();
 const MAX_ROWS = 1000;
 
 const getMaxRows = (requestedMaxRows) => {
@@ -100,7 +99,9 @@ const scanStatement = (sql) => {
   return { multiple: false, tokens };
 };
 
-export const boundQuery = (sql, maxRows) => {
+const characterLength = value => Array.from(value).length;
+
+export const boundQueryWithPositionMap = (sql, maxRows) => {
   const { multiple, tokens } = scanStatement(sql);
   if (multiple) {
     const error = new Error('Only one SQL statement is allowed');
@@ -117,66 +118,127 @@ export const boundQuery = (sql, maxRows) => {
   }) : tokens[0];
 
   if ((command && command.word === 'SELECT') || (hasWith && !command)) {
-    return `SELECT * FROM (${sql}\n) AS bounded_query LIMIT ${maxRows}`;
+    const prefix = 'SELECT * FROM (';
+    const query = `${prefix}${sql}\n) AS bounded_query LIMIT ${maxRows}`;
+    const generatedStart = characterLength(prefix);
+    return {
+      query,
+      positionSegments: [{
+        generatedStart,
+        generatedEnd: generatedStart + characterLength(sql),
+        sourceStart: 0
+      }]
+    };
   }
   const hasReturning = command && tokens.some(token => token.index > command.index && token.word === 'RETURNING');
-  if (!command || !mutations.includes(command.word) || !hasReturning) return sql;
+  if (!command || !mutations.includes(command.word) || !hasReturning) {
+    return {
+      query: sql,
+      positionSegments: [{ generatedStart: 0, generatedEnd: characterLength(sql), sourceStart: 0 }]
+    };
+  }
 
   let alias = 'bounded_query';
   while (sql.toLowerCase().includes(alias)) alias = `_${alias}`;
-  const prefix = hasWith ? `${sql.slice(0, command.index).trimEnd()}\n, ` : 'WITH ';
+  const cteSource = hasWith ? sql.slice(0, command.index).trimEnd() : '';
+  const prefix = hasWith ? `${cteSource}\n, ` : 'WITH ';
   const mutation = sql.slice(command.index);
-  return `${prefix + alias} AS (${mutation}\n) SELECT * FROM ${alias} LIMIT ${maxRows}`;
+  const query = `${prefix + alias} AS (${mutation}\n) SELECT * FROM ${alias} LIMIT ${maxRows}`;
+  const mutationStart = characterLength(`${prefix + alias} AS (`);
+  const positionSegments = [{
+    generatedStart: mutationStart,
+    generatedEnd: mutationStart + characterLength(mutation),
+    sourceStart: characterLength(sql.slice(0, command.index))
+  }];
+  if (cteSource) {
+    positionSegments.unshift({
+      generatedStart: 0,
+      generatedEnd: characterLength(cteSource),
+      sourceStart: 0
+    });
+  }
+  return { query, positionSegments };
 };
 
-router.post('/query', requireSession, async (req, res) => {
-  let db;
-  let queryResult;
-  let error;
-  try {
-    const maxRows = getMaxRows(req.body.maxRows);
-    if (typeof req.body.sql !== 'string' || !req.body.sql.trim()) {
-      return res.status(400).json({ message: 'sql must be a non-empty string' });
-    }
+export const boundQuery = (sql, maxRows) => boundQueryWithPositionMap(sql, maxRows).query;
 
-    const sql = req.body.sql.trim().replace(/;\s*$/, '');
-    const boundedSql = boundQuery(sql, maxRows);
+export const mapPostgresPosition = (position, positionSegments, sourceOffset = 0) => {
+  const parsedPosition = Number(position);
+  if (!Number.isSafeInteger(parsedPosition) || parsedPosition < 1) return undefined;
+  const generatedIndex = parsedPosition - 1;
+  const segment = positionSegments.find((candidate) => {
+    const { generatedStart, generatedEnd } = candidate;
+    return generatedIndex >= generatedStart && generatedIndex < generatedEnd;
+  });
+  if (!segment) return undefined;
+  return sourceOffset + segment.sourceStart + generatedIndex - segment.generatedStart + 1;
+};
 
-    db = await connectToDatabase(req);
+export const createQueryRouter = ({
+  databaseConnector = connectToDatabase,
+  sessionMiddleware = requireSession
+} = {}) => {
+  const router = new Router();
+  router.post('/query', sessionMiddleware, async (req, res) => {
+    let db;
+    let queryResult;
+    let error;
+    let positionSegments = [];
+    let sourceOffset = 0;
+    try {
+      const maxRows = getMaxRows(req.body.maxRows);
+      if (typeof req.body.sql !== 'string' || !req.body.sql.trim()) {
+        return res.status(400).json({ message: 'sql must be a non-empty string' });
+      }
 
-    const query = { text: boundedSql };
-    queryResult = await db.query(query);
-  } catch (err) {
-    error = err;
-  } finally {
-    if (db) {
-      try {
-        await db.end();
-      } catch (cleanupError) {
-        if (error) {
-          console.error('Error closing database client:', cleanupError);
-        } else {
-          error = cleanupError;
+      const submittedSql = req.body.sql;
+      const leadingWhitespace = submittedSql.length - submittedSql.trimStart().length;
+      sourceOffset = characterLength(submittedSql.slice(0, leadingWhitespace));
+      const sql = submittedSql.trim().replace(/;\s*$/, '');
+      const {
+        query: boundedSql,
+        positionSegments: mappedSegments
+      } = boundQueryWithPositionMap(sql, maxRows);
+      positionSegments = mappedSegments;
+
+      db = await databaseConnector(req);
+
+      const query = { text: boundedSql };
+      queryResult = await db.query(query);
+    } catch (err) {
+      error = err;
+    } finally {
+      if (db) {
+        try {
+          await db.end();
+        } catch (cleanupError) {
+          if (error) {
+            console.error('Error closing database client:', cleanupError);
+          } else {
+            error = cleanupError;
+          }
         }
       }
     }
-  }
 
-  if (error) {
-    const errorMsg = {
-      message: error.message,
-      code: error.code,
-      position: error.position
-    };
-    const status = {
-      ENOTFOUND: 502,
-      ETIMEDOUT: 504,
-      28000: 401,
-      '28P01': 401
-    }[error.code] || error.status || 400;
-    return res.status(status).json(errorMsg);
-  }
-  return res.json(queryResult);
-});
+    if (error) {
+      const errorMsg = {
+        message: error.message,
+        code: error.code,
+        position: mapPostgresPosition(error.position, positionSegments, sourceOffset)
+      };
+      const status = {
+        ENOTFOUND: 502,
+        ETIMEDOUT: 504,
+        28000: 401,
+        '28P01': 401
+      }[error.code] || error.status || 400;
+      return res.status(status).json(errorMsg);
+    }
+    return res.json(queryResult);
+  });
+  return router;
+};
 
+const router = createQueryRouter();
 export default router;

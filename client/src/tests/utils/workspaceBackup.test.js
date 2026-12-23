@@ -1,8 +1,10 @@
 import { INITIAL_STATE, queryReducer } from '../../reducers/queryReducer';
 import { setActiveTab, updateSql } from '../../actions/queryActions';
+import { restoreQueryWorkspace } from '../../actions/queriesActions';
 import {
   captureWorkspace, getSavedWorkspaces, getSavedWorkspace, hasUnsavedWorkspace, readWorkspaceFile, saveWorkspace,
 } from '../../utils/workspaceBackup';
+import { hasIncompleteVisualWindowFrame } from '../../utils/windowFrames';
 
 const state = (query = INITIAL_STATE, queries = []) => ({
   query, queries, host: { database: 'world', user: 'test' },
@@ -62,4 +64,37 @@ test('loads a portable workspace with its raw SQL and per-tab layout', async () 
   const imported = await readWorkspaceFile({ text: async () => JSON.stringify(backup) });
   expect(imported).toEqual(backup);
   await expect(readWorkspaceFile({ text: async () => '{}' })).rejects.toThrow('Invalid workspace file');
+});
+
+test('persists an incomplete window frame and clears its execution restriction after repair', async () => {
+  const invalidQuery = {
+    ...INITIAL_STATE,
+    id: 12,
+    queryName: 'Incomplete frame',
+    columns: [{
+      id: 12,
+      is_window_function: true,
+      window_frame: '',
+      window_frame_invalid: true,
+    }],
+  };
+  const backup = captureWorkspace(state(invalidQuery));
+  saveWorkspace(backup, 'Incomplete frame');
+  const saved = getSavedWorkspace(getSavedWorkspaces()[0].key);
+  const imported = await readWorkspaceFile({ text: async () => JSON.stringify(saved) });
+  const restored = queryReducer(INITIAL_STATE, restoreQueryWorkspace(imported.activeQuery, imported.allQueries));
+
+  expect(restored.columns[0].window_frame_invalid).toBe(true);
+  expect(hasIncompleteVisualWindowFrame(restored)).toBe(true);
+
+  const repaired = queryReducer(restored, {
+    type: 'UPDATE_COLUMN',
+    payload: {
+      ...restored.columns[0],
+      window_frame: 'ROWS BETWEEN 2 PRECEDING AND CURRENT ROW',
+      window_frame_invalid: false,
+    },
+  });
+  expect(repaired.columns[0].window_frame_invalid).toBe(false);
+  expect(hasIncompleteVisualWindowFrame(repaired)).toBe(false);
 });

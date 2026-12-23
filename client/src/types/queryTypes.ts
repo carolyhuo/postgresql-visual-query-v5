@@ -28,6 +28,8 @@ export type QueryType = {
   queryName: string;
   queryType: string;
   queryValid: boolean;
+  validationError?: string;
+  cteDependencyError?: string;
   result: any;
   returning: boolean;
   rows: number;
@@ -193,6 +195,7 @@ export type QueryColumnType = {
   window_partition_by?: string; // e.g. 'region' or name of the column
   window_order_by?: string;
   window_frame?: string;
+  window_frame_invalid?: boolean;
 };
 
 export interface CTEType {

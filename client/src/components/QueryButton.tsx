@@ -3,6 +3,7 @@ import { Button } from 'reactstrap';
 import { query, updateValidity } from '../actions/queryActions';
 import { translations } from '../utils/translations';
 import { validateSql } from '../utils/validateQuery';
+import { hasIncompleteVisualWindowFrame, hasWindowFrame } from '../utils/windowFrames';
 import { useAppDispatch, useAppSelector } from '../hooks';
 
 export const QueryButton: React.FC = () => {
@@ -17,9 +18,15 @@ export const QueryButton: React.FC = () => {
   const handleOnClick = () => {
     const ownCtes = Boolean(queryState.ctes?.length);
     const expectedType = queryState.queryType === 'UPDATE' ? 'update' : 'select';
-    const isValid = validateSql(sql, ownCtes ? expectedType : undefined);
+    const invalidVisualFrame = !queryState.sqlDraft && hasIncompleteVisualWindowFrame(queryState);
+    const requiresSqlParse = ownCtes || (!queryState.sqlDraft && hasWindowFrame(queryState));
+    const isValid = !queryState.cteDependencyError && !invalidVisualFrame &&
+      validateSql(sql, requiresSqlParse ? expectedType : undefined);
+    const validationError = queryState.cteDependencyError || (invalidVisualFrame
+      ? translations[language.code].queryBuilder.incompleteWindowFrame
+      : undefined);
 
-    dispatch(updateValidity(isValid));
+    dispatch(updateValidity(isValid, validationError));
 
     if (isValid) {
       dispatch(

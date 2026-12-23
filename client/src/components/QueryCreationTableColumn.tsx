@@ -10,6 +10,8 @@ import { faGripVertical } from '@fortawesome/free-solid-svg-icons';
 import { Draggable } from 'react-beautiful-dnd';
 import { getScalarFunctions, getAggregateFunctions, getAvailableWindowFunctions, splitWindowPartition } from '../utils/functionUtils';
 import { translations } from '../utils/translations';
+import WindowOrderByEditor from './WindowOrderByEditor';
+import WindowFrameEditor from './WindowFrameEditor';
 
 const quoteIdentifier = (identifier: string) => `"${identifier.replace(/"/g, '""')}"`;
 
@@ -51,14 +53,10 @@ const QueryCreationTableColumn: React.FC<QueryCreationTableColumnProps> = ({
   const [windowArguments, setWindowArguments] = useState(data.window_function_arguments || '');
   const [windowArgumentsNotice, setWindowArgumentsNotice] = useState(false);
   const [windowPartition, setWindowPartition] = useState(data.window_partition_by || '');
-  const [windowSort, setWindowSort] = useState(data.window_order_by || '');
   const [aggregateFilter, setAggregateFilter] = useState(data.aggregate_filter || '');
-  const [useSqlSort, setUseSqlSort] = useState(false);
-  const [windowFrame, setWindowFrame] = useState(data.window_frame || '');
   useEffect(() => {
     setWindowArguments(data.window_function_arguments || '');
-    setWindowFrame(data.window_frame || '');
-  }, [query.activeTab, data.window_function_name, data.window_function_arguments, data.window_frame]);
+  }, [query.activeTab, data.window_function_name, data.window_function_arguments]);
   const windowColumnOptions = useMemo(() => {
     const sourceColumns = query.tables.flatMap((table) =>
       table.columns.map((column) => ({
@@ -84,20 +82,12 @@ const QueryCreationTableColumn: React.FC<QueryCreationTableColumnProps> = ({
         }),
     ).entries());
   }, [columns, query.tables]);
-  const windowOrderDirection = data.window_order_by?.match(/\s+(ASC|DESC)$/i)?.[1]?.toUpperCase() || 'ASC';
-  useEffect(() => {
-    setUseSqlSort(false);
-  }, [query.activeTab, query.id, data.window_function_name]);
   useEffect(() => {
     setWindowPartition(data.window_partition_by || '');
-    setWindowSort(data.window_order_by || '');
     setAggregateFilter(data.aggregate_filter || '');
-  }, [query.activeTab, data.window_order_by, data.aggregate_filter, data.window_partition_by]);
-  const windowOrderColumn = data.window_order_by?.replace(/\s+(ASC|DESC)$/i, '') || '';
+  }, [query.activeTab, data.aggregate_filter, data.window_partition_by]);
 
   const advancedPartition = partitionKeys.some((key) => !windowColumnOptions.some(([value]) => value === key));
-  const advancedWindowOrder = useSqlSort || Boolean(windowOrderColumn &&
-    !windowColumnOptions.some(([value]) => value === windowOrderColumn));
 
   const [conditionsData, setConditionsData] = useState<string[]>(data.column_conditions);
   const [showQuerySuggestions, setShowQuerySuggestions] = useState<boolean>(false);
@@ -343,7 +333,7 @@ const QueryCreationTableColumn: React.FC<QueryCreationTableColumnProps> = ({
     updates: Partial<
       Pick<QueryColumnType,
         'is_window_function' | 'window_function_name' | 'window_partition_by' |
-        'window_order_by' | 'window_function_arguments' | 'window_frame' | 'aggregate_filter'
+        'window_order_by' | 'window_function_arguments' | 'window_frame' | 'window_frame_invalid' | 'aggregate_filter'
       >
     >,
   ) => {
@@ -637,79 +627,50 @@ const QueryCreationTableColumn: React.FC<QueryCreationTableColumnProps> = ({
 
           {/* Window ORDER BY */}
           <div style={{ minHeight: '56px', padding: '0.5rem', borderBottom: '1px solid #ddd' }}>
-            <div className="d-flex">
-              {advancedWindowOrder ? (
-                <Input
-                  aria-label={translations[language.code].queryBuilder.windowOrderByLabel}
-                  disabled={!data.is_window_function}
-                  value={windowSort}
-                  onChange={(e) => setWindowSort(e.target.value)}
-                  onBlur={() => {
-                    const value = windowSort.trim();
-                    if (value !== (data.window_order_by || '')) updateWindowSettings({ window_order_by: value });
-                  }}
-                />
-              ) : <>
-              <select
-                aria-label={translations[language.code].queryBuilder.windowOrderByLabel}
-                value={windowOrderColumn}
-                onChange={(e) =>
-                  updateWindowSettings({
-                    window_order_by: e.target.value ? `${e.target.value} ${windowOrderDirection}` : '',
-                  })
-                }
-                className="form-control"
-                disabled={!data.is_window_function}
-              >
-                <option value="">{translations[language.code].queryBuilder.noWindowColumn}</option>
-                {windowColumnOptions.map(([value, label]) => (
-                  <option key={value} value={value}>
-                    {label}
-                  </option>
-                ))}
-              </select>
-              <Button
-                type="button"
-                color="light"
-                className="ml-1"
-                disabled={!data.is_window_function || !windowOrderColumn}
-                aria-label={
-                  windowOrderDirection === 'ASC'
-                    ? translations[language.code].queryBuilder.descL
-                    : translations[language.code].queryBuilder.ascL
-                }
-                onClick={() =>
-                  updateWindowSettings({
-                    window_order_by: `${windowOrderColumn} ${windowOrderDirection === 'ASC' ? 'DESC' : 'ASC'}`,
-                  })
-                }
-              >
-                {windowOrderDirection}
-              </Button>
-              </>}
-              {!advancedWindowOrder && (
-                <Button size="sm" color="light" type="button" className="ml-1"
-                  aria-label={translations[language.code].queryBuilder.editWindowOrderSql}
-                  title={translations[language.code].queryBuilder.editWindowOrderSql}
-                  disabled={!data.is_window_function}
-                  onClick={() => setUseSqlSort(true)}
-                >
-                  SQL
-                </Button>
-              )}
-            </div>
+            <WindowOrderByEditor
+              value={data.window_order_by || ''}
+              disabled={!data.is_window_function}
+              labels={{
+                add: translations[language.code].queryBuilder.addWindowOrderKey,
+                expression: translations[language.code].queryBuilder.windowOrderExpression,
+                direction: translations[language.code].queryBuilder.windowOrderDirection,
+                nulls: translations[language.code].queryBuilder.windowOrderNulls,
+                defaultNulls: translations[language.code].queryBuilder.defaultNulls,
+                nullsFirst: translations[language.code].queryBuilder.nullsFirst,
+                nullsLast: translations[language.code].queryBuilder.nullsLast,
+                moveUp: translations[language.code].queryBuilder.moveWindowOrderUp,
+                moveDown: translations[language.code].queryBuilder.moveWindowOrderDown,
+                remove: translations[language.code].queryBuilder.removeWindowOrderKey,
+                editSql: translations[language.code].queryBuilder.editWindowOrderSql,
+                useControls: translations[language.code].queryBuilder.useWindowOrderControls,
+                edit: translations[language.code].queryBuilder.editWindowOrder,
+              }}
+              onChange={(window_order_by) => updateWindowSettings({ window_order_by })}
+            />
           </div>
 
           <div style={{ minHeight: '56px', padding: '0.5rem', borderBottom: '1px solid #ddd' }}>
-            <Input
-              aria-label={translations[language.code].queryBuilder.windowFrameLabel}
-              value={windowFrame}
-              onChange={(e) => setWindowFrame(e.target.value)}
-              onBlur={() => {
-                const value = windowFrame.trim();
-                if (value !== (data.window_frame || '')) updateWindowSettings({ window_frame: value });
-              }}
+            <WindowFrameEditor
+              value={data.window_frame || ''}
+              invalid={Boolean(data.window_frame_invalid)}
               disabled={!data.is_window_function}
+              labels={{
+                edit: translations[language.code].queryBuilder.editWindowFrame,
+                frame: translations[language.code].queryBuilder.windowFrameLabel,
+                startBound: translations[language.code].queryBuilder.windowFrameStart,
+                chooseBound: translations[language.code].queryBuilder.chooseWindowFrameStart,
+                unboundedPreceding: translations[language.code].queryBuilder.unboundedPreceding,
+                offsetPreceding: translations[language.code].queryBuilder.offsetPreceding,
+                offset: translations[language.code].queryBuilder.windowFrameOffset,
+                currentRow: translations[language.code].queryBuilder.currentRowEnd,
+                clear: translations[language.code].queryBuilder.clearWindowFrame,
+                editSql: translations[language.code].queryBuilder.editWindowFrameSql,
+                advanced: translations[language.code].queryBuilder.advancedWindowFrame,
+                invalid: translations[language.code].queryBuilder.invalidWindowFrame,
+              }}
+              onChange={(window_frame, window_frame_invalid) =>
+                updateWindowSettings({ window_frame, window_frame_invalid })
+              }
             />
           </div>
 

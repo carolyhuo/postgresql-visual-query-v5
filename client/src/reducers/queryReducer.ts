@@ -58,7 +58,7 @@ import { QueryType } from '../types/queryTypes';
 import { QueryActions } from '../types/actions/queryActionTypes';
 import { Reducer } from 'redux';
 import { createEmptyColumn } from '../utils/columnUtils';
-import { replaceCteAndRefreshDependents } from '../utils/cteTableUtils';
+import { getActiveCteDependencyError, replaceCteAndRefreshDependents } from '../utils/cteTableUtils';
 
 export const INITIAL_STATE: QueryType = {
   id: 0,
@@ -206,7 +206,7 @@ const removeAllCteTableReferences = (query: QueryType, ctes: QueryType['ctes'] =
 
 type QueryReducerAction = QueryActions | ImportQueryWorkspacesAction | RestoreQueryWorkspaceAction;
 
-export const queryReducer: Reducer<QueryType, QueryReducerAction> = (state = INITIAL_STATE, action) => {
+const reduceQuery: Reducer<QueryType, QueryReducerAction> = (state = INITIAL_STATE, action) => {
   switch (action.type) {
     case RESTORE_QUERY_WORKSPACE:
       return { ...INITIAL_STATE, ...action.payload.active };
@@ -315,6 +315,7 @@ export const queryReducer: Reducer<QueryType, QueryReducerAction> = (state = INI
         activeTab: state.activeTab,
         ctes: updated.ctes,
         mainQueryBackup,
+        cteDependencyError: undefined,
       };
     }
     case ADD_COLUMN: {
@@ -986,7 +987,7 @@ export const queryReducer: Reducer<QueryType, QueryReducerAction> = (state = INI
         const mainQueryBackup = state.activeTab && state.activeTab !== 'main' && state.mainQueryBackup
           ? { ...state.mainQueryBackup, sql, result: null, error: null }
           : state.mainQueryBackup;
-        return { ...state, sql, sqlDraft: undefined, error: null, mainQueryBackup };
+        return { ...state, sql, sqlDraft: undefined, error: null, validationError: undefined, mainQueryBackup };
       } catch (error) {
         console.error('Error generating SQL:', error);
         return {
@@ -1002,6 +1003,7 @@ export const queryReducer: Reducer<QueryType, QueryReducerAction> = (state = INI
         ...state,
         sql: action.payload,
         sqlDraft: action.payload,
+        validationError: undefined,
       };
     }
     case ADD_RESULT_REJECTED: {
@@ -1022,6 +1024,7 @@ export const queryReducer: Reducer<QueryType, QueryReducerAction> = (state = INI
       return {
         ...state,
         queryValid: action.payload.isValid,
+        validationError: action.payload.isValid ? undefined : action.payload.validationError,
       };
     }
     case ADD_SET: {
@@ -1065,4 +1068,24 @@ export const queryReducer: Reducer<QueryType, QueryReducerAction> = (state = INI
     default:
       return state;
   }
+};
+
+const dependencyAffectingActions = new Set<string>([
+  ADD_CTE, REMOVE_CTE, CHANGE_QUERY_TYPE, SET_ACTIVE_QUERY, SET_ACTIVE_TAB, UPDATE_ACTIVE_CTE_FROM_CANVAS,
+  IMPORT_QUERY_WORKSPACES, RESTORE_QUERY_WORKSPACE,
+  ADD_COLUMN, UPDATE_COLUMN, REMOVE_COLUMN, UPDATE_COLUMN_FILTER,
+  ADD_TABLE, UPDATE_TABLE, REMOVE_TABLE,
+  ADD_JOIN, UPDATE_JOIN, UPDATE_JOIN_NEW_TABLE, REMOVE_JOIN,
+  ADD_USING, UPDATE_USING, REMOVE_USING,
+  ADD_SET, UPDATE_SET, REMOVE_SET,
+  DELETE_QUERY, RESET_QUERY,
+]);
+
+export const queryReducer: Reducer<QueryType, QueryReducerAction> = (state = INITIAL_STATE, action) => {
+  const next = reduceQuery(state, action);
+  if (next === state || !dependencyAffectingActions.has(action.type)) return next;
+  return {
+    ...next,
+    cteDependencyError: getActiveCteDependencyError(next) || undefined,
+  };
 };

@@ -1116,9 +1116,15 @@ export const QueryBuilder: React.FC<QueryBuilderProps> = ({
         </div>
       </ReactFlowProvider>
       <QueryTabs key={queryType} />
+      {query.cteDependencyError && (
+        <Alert color="danger" className="w-50" role="alert">
+          <div>{query.cteDependencyError}</div>
+          <small>{translations[language.code].queryBuilder.cteDependencyRepair}</small>
+        </Alert>
+      )}
       {!queryValid && (
         <Alert color="danger" className="w-25">
-          {translations[language.code].queryBuilder.invalidQuery}
+          {query.validationError || translations[language.code].queryBuilder.invalidQuery}
         </Alert>
       )}
       <ResultTabs

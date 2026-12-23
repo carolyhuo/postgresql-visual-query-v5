@@ -260,6 +260,90 @@ describe('query actions', () => {
     done();
   });
 
+  test('blocks a CTE preview when dependent references are invalid', async () => {
+    const dependencyError = 'Column "population" from CTE "source_cte" is still used in "Main Query".';
+    store = mockStore({
+      ...INITIAL_STATE,
+      query: {
+        ...INITIAL_STATE.query,
+        activeTab: 'cte-1',
+        cteDependencyError: dependencyError,
+        ctes: [{ id: 'cte-1', name: 'source_cte', query: {} }],
+      },
+    });
+
+    await store.dispatch(actions.executeCtePreview());
+
+    expect(store.getActions()).toContainEqual({
+      type: actions.UPDATE_VALIDITY,
+      payload: { isValid: false, validationError: dependencyError },
+    });
+    expect(store.getActions().some((action) => action.type === actions.ADD_RESULT)).toBe(false);
+  });
+
+  test('keeps server SQL errors and maps the JK-04B position to the original SQL', async () => {
+    const sql = 'SELECT id,\nFROM public.city';
+    const request = store.dispatch(actions.query({ database: 'world', sql }));
+    moxios.wait(() => moxios.requests.mostRecent().respondWith({
+      status: 400,
+      response: {
+        code: '42601',
+        message: 'syntax error at or near "FROM"',
+        position: 12,
+      },
+    }));
+    await request;
+
+    expect(store.getActions()).toContainEqual({
+      type: actions.ADD_RESULT_REJECTED,
+      payload: {
+        message: 'syntax error at or near "FROM"',
+        code: '42601',
+        location: { line: 2, column: 1 },
+      },
+    });
+  });
+
+  test('counts supplementary Unicode characters in the mapped server position and preserves the draft', async () => {
+    const sql = 'SELECT "😀",\nFROM public.city';
+    const originalColumn = { id: 8, column_name: 'kept_in_model' };
+    store = mockStore({
+      ...INITIAL_STATE,
+      query: { ...INITIAL_STATE.query, sql, sqlDraft: sql, columns: [originalColumn] },
+    });
+    const request = store.dispatch(actions.query({ database: 'world', sql }));
+    const originalPosition = Array.from(sql.slice(0, sql.indexOf('FROM'))).length + 1;
+    moxios.wait(() => moxios.requests.mostRecent().respondWith({
+      status: 400,
+      response: {
+        code: '42601',
+        message: 'syntax error at or near "FROM"',
+        position: originalPosition,
+      },
+    }));
+    await request;
+
+    expect(store.getActions()).toContainEqual(expect.objectContaining({
+      type: actions.ADD_RESULT_REJECTED,
+      payload: expect.objectContaining({ location: { line: 2, column: 1 } }),
+    }));
+    expect(store.getState().query).toMatchObject({ sql, sqlDraft: sql, columns: [originalColumn] });
+  });
+
+  test('does not invent an editor location when the server omits the error position', async () => {
+    const request = store.dispatch(actions.query({ database: 'world', sql: 'SELECT FROM public.city' }));
+    moxios.wait(() => moxios.requests.mostRecent().respondWith({
+      status: 400,
+      response: { code: '42601', message: 'syntax error at or near "FROM"' },
+    }));
+    await request;
+
+    expect(store.getActions()).toContainEqual({
+      type: actions.ADD_RESULT_REJECTED,
+      payload: { message: 'syntax error at or near "FROM"', code: '42601', location: undefined },
+    });
+  });
+
   test('should create an action to add join', () => {
     const action = {
       type: actions.ADD_JOIN,

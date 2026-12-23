@@ -3,6 +3,8 @@ import { INITIAL_STATE } from '../../reducers/queryReducer';
 import { mapSqlAstToQueryState, normalizeSqlForCanvas } from '../../utils/sqlToCanvas';
 import { buildQuery } from '../../utils/queryBuilder';
 import { prepareCanvasImport } from '../../utils/prepareCanvasImport';
+import { validateSql } from '../../utils/validateQuery';
+import { parseCanvasSql } from '../../utils/canvasSqlParser';
 
 describe('mapSqlAstToQueryState', () => {
   test('maps SELECT tables, joins, CTE subqueries, and window function settings', () => {
@@ -77,6 +79,45 @@ describe('mapSqlAstToQueryState', () => {
     });
   });
 
+  test('round-trips multiple window order keys without conflating the final query sort', () => {
+    const sql = `SELECT
+      RANK() OVER (ORDER BY population DESC NULLS FIRST, id ASC) AS rank_value,
+      DENSE_RANK() OVER (ORDER BY population ASC NULLS LAST, id DESC) AS dense_rank_value,
+      population,
+      id
+    FROM public.city
+    ORDER BY id DESC NULLS FIRST`;
+    const query = mapSqlAstToQueryState(parseCanvasSql(sql), INITIAL_STATE, {
+      tables: [],
+      columns: [],
+      constraints: [],
+    });
+    const rank = query.columns.find((column) => column.column_alias === 'rank_value');
+    const denseRank = query.columns.find((column) => column.column_alias === 'dense_rank_value');
+    const generatedSql = buildQuery({ data: query, queries: [] });
+    const regenerated = mapSqlAstToQueryState(
+      new Parser().astify(generatedSql, { database: 'Postgresql' }),
+      INITIAL_STATE,
+      { tables: [], columns: [], constraints: [] },
+    );
+
+    expect(rank).toMatchObject({
+      window_function_name: 'RANK',
+      window_order_by: '"city"."population" DESC NULLS FIRST, "city"."id" ASC',
+    });
+    expect(denseRank).toMatchObject({
+      window_function_name: 'DENSE_RANK',
+      window_order_by: '"city"."population" ASC NULLS LAST, "city"."id" DESC',
+    });
+    expect(generatedSql).toContain('RANK() OVER (ORDER BY "city"."population" DESC NULLS FIRST, "city"."id" ASC)');
+    expect(generatedSql).toContain('DENSE_RANK() OVER (ORDER BY "city"."population" ASC NULLS LAST, "city"."id" DESC)');
+    expect(generatedSql).toMatch(/\nORDER BY city\.id DESC NULLS FIRST;/);
+    expect(regenerated.columns.find((column) => column.column_alias === 'rank_value'))
+      .toMatchObject({ window_function_name: 'RANK' });
+    expect(regenerated.columns.find((column) => column.column_alias === 'dense_rank_value'))
+      .toMatchObject({ window_function_name: 'DENSE_RANK' });
+  });
+
   test('preserves arguments for LAG and LEAD window functions in main queries and CTEs', () => {
     const metadata = {
       tables: [{ table_name: 'city', table_schema: 'public', table_type: 'BASE TABLE' }],
@@ -116,6 +157,43 @@ describe('mapSqlAstToQueryState', () => {
     expect(generatedSql).not.toContain('LEAD()');
   });
 
+  test('preserves population beside three-argument LAG and its window settings through regeneration', () => {
+    const sql = `SELECT population,
+  LAG(population, 1, 0) OVER (
+    PARTITION BY countrycode ORDER BY population DESC NULLS LAST
+    ROWS BETWEEN 2 PRECEDING AND CURRENT ROW
+  ) AS previous_population
+FROM public.city`;
+    const metadata = {
+      tables: [{ table_name: 'city', table_schema: 'public', table_type: 'BASE TABLE' }],
+      columns: [
+        { table_name: 'city', table_schema: 'public', column_name: 'population', data_type: 'integer', ordinal_position: 1 },
+        { table_name: 'city', table_schema: 'public', column_name: 'countrycode', data_type: 'text', ordinal_position: 2 },
+      ],
+      constraints: [],
+    };
+    const imported = mapSqlAstToQueryState(parseCanvasSql(sql), INITIAL_STATE, metadata);
+    const generatedSql = buildQuery({ data: imported, queries: [] });
+    const regenerated = mapSqlAstToQueryState(parseCanvasSql(generatedSql), INITIAL_STATE, metadata);
+    const populationColumn = regenerated.columns.find((column) => column.column_name_original === 'population');
+    const lagColumn = regenerated.columns.find((column) => column.column_alias === 'previous_population');
+
+    expect(imported.columns).toHaveLength(2);
+    expect(generatedSql).toMatch(/SELECT\s+city\.population,/);
+    expect(generatedSql).toContain('LAG("city"."population", 1, 0) OVER');
+    expect(populationColumn).toMatchObject({ is_window_function: false, display_in_query: true });
+    expect(lagColumn).toMatchObject({
+      is_window_function: true,
+      window_function_name: 'LAG',
+      window_function_arguments: '"city"."population", 1, 0',
+      window_partition_by: '"city"."countrycode"',
+      window_order_by: '"city"."population" DESC NULLS LAST',
+      window_frame: 'ROWS BETWEEN 2 PRECEDING AND CURRENT ROW',
+      column_alias: 'previous_population',
+      display_in_query: true,
+    });
+  });
+
   test('imports IN and NOT IN value lists in WHERE conditions', () => {
     const metadata = {
       tables: [{ table_name: 'city', table_schema: 'public', table_type: 'BASE TABLE' }],
@@ -138,10 +216,12 @@ describe('mapSqlAstToQueryState', () => {
     const sql = `
       SELECT
         SUM(population) OVER (ORDER BY population ROWS BETWEEN UNBOUNDED PRECEDING AND CURRENT ROW) AS rows_total,
-        SUM(population) OVER (ORDER BY population ROWS BETWEEN 5 PRECEDING AND CURRENT ROW) AS rows_window
+        SUM(population) OVER (ORDER BY population ROWS BETWEEN 5 PRECEDING AND CURRENT ROW) AS rows_window,
+        SUM(population) OVER (ORDER BY population RANGE BETWEEN 1 PRECEDING AND CURRENT ROW) AS range_window,
+        SUM(population) OVER (ORDER BY population GROUPS BETWEEN 1 PRECEDING AND CURRENT ROW) AS groups_window
       FROM public.city
     `;
-    const query = mapSqlAstToQueryState(new Parser().astify(sql, { database: 'Postgresql' }), INITIAL_STATE, {
+    const query = mapSqlAstToQueryState(parseCanvasSql(sql), INITIAL_STATE, {
       tables: [],
       columns: [],
       constraints: [],
@@ -151,9 +231,14 @@ describe('mapSqlAstToQueryState', () => {
     expect(query.columns.map((column) => column.window_frame)).toEqual([
       'ROWS BETWEEN UNBOUNDED PRECEDING AND CURRENT ROW',
       'ROWS BETWEEN 5 PRECEDING AND CURRENT ROW',
+      'RANGE BETWEEN 1 PRECEDING AND CURRENT ROW',
+      'GROUPS BETWEEN 1 PRECEDING AND CURRENT ROW',
     ]);
     expect(generatedSql).toContain('ORDER BY "city"."population" ASC ROWS BETWEEN UNBOUNDED PRECEDING AND CURRENT ROW');
     expect(generatedSql).toContain('ORDER BY "city"."population" ASC ROWS BETWEEN 5 PRECEDING AND CURRENT ROW');
+    expect(generatedSql).toContain('ORDER BY "city"."population" ASC RANGE BETWEEN 1 PRECEDING AND CURRENT ROW');
+    expect(generatedSql).toContain('ORDER BY "city"."population" ASC GROUPS BETWEEN 1 PRECEDING AND CURRENT ROW');
+    expect(validateSql(generatedSql, 'select')).toBe(true);
   });
 
   test('imports FETCH FIRST queries and preserves the row limit', () => {

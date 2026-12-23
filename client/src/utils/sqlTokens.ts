@@ -7,6 +7,10 @@ export const sqlTokens = (sql: string): SqlToken[] => {
   for (let match = pattern.exec(sql); match; match = pattern.exec(sql)) {
     const text = match[0];
     if (text.startsWith('--')) continue;
+    if (text === "'" || text === '"') throw new Error('Unclosed SQL quoted token.');
+    if (text === '$' && /^\$[a-z_0-9]*\$/i.test(sql.slice(match.index))) {
+      throw new Error('Unclosed SQL dollar-quoted string.');
+    }
     if (text === '/*') {
       let depth = 1;
       const comment = /\/\*|\*\//g;
